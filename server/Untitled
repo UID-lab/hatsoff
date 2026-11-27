@@ -1,0 +1,30 @@
+# Copy to .env and adjust.
+
+# PostgreSQL connection string
+DATABASE_URL=postgres://hatsoff:hatsoff@localhost:5432/hatsoff
+# true when your Postgres host requires SSL (most managed providers)
+DATABASE_SSL=false
+# Max simultaneous database connections
+DATABASE_POOL_MAX=10
+
+# HTTP port (serves the API, and the built website in production)
+PORT=4000
+# development | production
+NODE_ENV=development
+
+# Public address of the website, no trailing slash, e.g. https://www.hatsoff-training.com
+# Used for canonical links, social-media previews and sitemap.xml. Empty = use the request's host.
+SITE_URL=
+
+# Comma-separated origins allowed to call the API from another domain (usually empty).
+CORS_ORIGINS=
+
+# Seconds browsers may cache API responses (0 = database edits show immediately)
+API_CACHE_SECONDS=0
+
+# API requests per minute per IP address (0 = no limit)
+RATE_LIMIT_PER_MINUTE=300
+
+# Number of reverse proxies in front of the app (nginx, load balancer, Render/Railway/Heroku = 1).
+# 0 when the app is reached directly. Needed so rate limiting and https detection see the real client.
+TRUST_PROXY=0

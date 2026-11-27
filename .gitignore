@@ -1,0 +1,8 @@
+node_modules/
+client/dist/
+.env
+*.log
+.DS_Store
+
+# Images, PDFs and video (about 120 MB) are kept out of git; back them up separately
+server/public/media/

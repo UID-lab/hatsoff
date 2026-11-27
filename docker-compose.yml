@@ -1,0 +1,18 @@
+# Local PostgreSQL for the HATSOFF site. Start with: docker compose up -d
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hatsoff
+      POSTGRES_PASSWORD: hatsoff
+      POSTGRES_DB: hatsoff
+    ports:
+      - "5432:5432"
+    volumes:
+      - hatsoff-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hatsoff"]
+      interval: 5s
+      retries: 10
+volumes:
+  hatsoff-pgdata:

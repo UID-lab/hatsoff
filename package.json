@@ -1,0 +1,17 @@
+{
+  "name": "hatsoff-website",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HATSOFF Helicopter Training website: React + Tailwind client, Express API, PostgreSQL content",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "db:setup": "npm --prefix server run db:setup",
+    "db:seed": "npm --prefix server run db:seed",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "npm --prefix server start",
+    "test": "npm --prefix server test",
+    "db:setup:force": "npm --prefix server run db:setup:force"
+  }
+}
