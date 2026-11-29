@@ -68,7 +68,9 @@ export function createPageHandler(indexHtmlPath) {
           `<link rel="preload" as="image" fetchpriority="high" href="${escapeHtml(
             /^https?:/i.test(page.banner_image_url) ? page.banner_image_url : encodeURI(page.banner_image_url)
           )}" />`,
-        !page && `<meta name="robots" content="noindex" />`,
+        config.SITE_ENV === 'staging'
+          ? `<meta name="robots" content="noindex, nofollow" />`
+          : !page && `<meta name="robots" content="noindex" />`,
       ]
         .filter(Boolean)
         .join('\n    ');
@@ -85,8 +87,9 @@ export function createPageHandler(indexHtmlPath) {
   };
 }
 
-/** robots.txt — allow everything, point to the sitemap. */
+/** robots.txt — allow everything and point to the sitemap (staging: block everything). */
 export function robotsHandler(req, res) {
+  if (config.SITE_ENV === 'staging') return res.type('text/plain').send('User-agent: *\nDisallow: /\n');
   res.type('text/plain').send(`User-agent: *\nAllow: /\n\nSitemap: ${siteOrigin(req)}/sitemap.xml\n`);
 }
 

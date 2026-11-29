@@ -19,6 +19,7 @@ test('GET /api/site returns settings, menus and contact details', async () => {
   assert.ok(res.body.navigation.main.length > 0);
   assert.ok(res.body.navigation.top.find((l) => l.label === 'Testimonials').children.length === 2);
   assert.ok(res.body.contact.some((c) => c.kind === 'email'));
+  assert.equal(res.body.environment, 'development');
 });
 
 test('GET /api/home returns banner and four highlights', async () => {

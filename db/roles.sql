@@ -1,22 +1,33 @@
 -- =====================================================================
--- Optional, recommended for production: a read-only database user for the website.
+-- Database logins for a staging or production server (run once per environment).
 --
--- The website only ever READS content, so it should not connect as the owner
--- account that can DROP tables. Run this once as the database owner / superuser,
--- then put the new user in the server's DATABASE_URL:
---   postgres://hatsoff_web:CHANGE_ME@host:5432/hatsoff
--- Keep the owner account (hatsoff) for db:setup and for editing content.
+--   hatsoff         owner (created by Docker). Used only for db:setup and db:migrate.
+--   hatsoff_web     the website. Read-only.
+--   hatsoff_editor  people editing content in DBeaver. Can add, change and delete
+--                   content rows; can read change_history and undo changes; cannot
+--                   drop, empty or restructure tables, or alter the history.
+--
+-- Run AFTER db:setup, as the owner:
+--   docker exec -i <db-container> psql -U hatsoff -d hatsoff < db/roles.sql
+-- Then set each password (you are prompted; nothing lands in your shell history):
+--   docker exec -it <db-container> psql -U hatsoff -d hatsoff -c '\password hatsoff_web'
+--   docker exec -it <db-container> psql -U hatsoff -d hatsoff -c '\password hatsoff_editor'
+--
+-- To see exactly WHO made each change in change_history, give each person their
+-- own login with the editor's permissions instead of sharing hatsoff_editor:
+--   CREATE ROLE jane LOGIN IN ROLE hatsoff_editor;   then   \password jane
 -- =====================================================================
 
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hatsoff_web') THEN
-    CREATE ROLE hatsoff_web LOGIN PASSWORD 'CHANGE_ME';
+    CREATE ROLE hatsoff_web LOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hatsoff_editor') THEN
+    CREATE ROLE hatsoff_editor LOGIN;
   END IF;
 END $$;
 
-GRANT CONNECT ON DATABASE hatsoff TO hatsoff_web;
-GRANT USAGE ON SCHEMA public TO hatsoff_web;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO hatsoff_web;
--- Tables re-created later by db:setup get the same permission automatically:
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO hatsoff_web;
+-- Permissions are defined once, in db/schema.sql (apply_grants), and re-applied
+-- automatically whenever the schema is re-created.
+DO $$ BEGIN PERFORM apply_grants(); END $$;

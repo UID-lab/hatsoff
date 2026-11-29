@@ -4,6 +4,7 @@ import { asyncHandler, HttpError } from '../middleware/errors.js';
 import { validate } from '../middleware/validate.js';
 import * as content from '../services/content.js';
 import { pool } from '../db/pool.js';
+import { config } from '../config.js';
 
 export const api = Router();
 
@@ -34,7 +35,7 @@ api.get(
       content.getContactDetails(),
       content.getNews(),
     ]);
-    res.json({ settings, navigation, contact, news });
+    res.json({ settings, navigation, contact, news, environment: config.SITE_ENV });
   })
 );
 

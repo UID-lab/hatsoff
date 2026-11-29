@@ -9,6 +9,9 @@
 
 BEGIN;
 
+-- Loading the original content is not an "edit": don't record it in change_history.
+SET LOCAL hatsoff.skip_history = 'on';
+
 TRUNCATE section_items, page_sections, pages, nav_links, home_highlights,
          news_items, contact_details, site_settings RESTART IDENTITY CASCADE;
 

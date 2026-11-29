@@ -5,6 +5,9 @@ const bool = (def) => z.enum(['true', 'false']).default(def).transform((v) => v 
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  // Which copy of the site this is. 'staging' hides it from search engines and shows a
+  // "Staging" badge on every page. Use NODE_ENV=production on both staging and production.
+  SITE_ENV: z.enum(['development', 'staging', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   DATABASE_URL: z.string().url({ message: 'DATABASE_URL must be a postgres:// connection string' }),
   DATABASE_SSL: bool('false'),

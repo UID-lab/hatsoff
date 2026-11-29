@@ -112,9 +112,10 @@ Hatsoff/
 ├── scripts/fetch-media.sh     ← downloads images/PDFs from the original site
 │
 ├── db/
-│   ├── schema.sql             ← CREATE TABLE statements (drops and recreates)
+│   ├── schema.sql             ← base tables, change history, undo functions, permissions
 │   ├── seed.sql               ← INSERTs all site content
-│   └── roles.sql              ← optional read-only database user for production
+│   ├── roles.sql              ← logins for servers: hatsoff_web (read-only), hatsoff_editor
+│   └── migrations/            ← numbered structure changes for live databases (+ README rules)
 │
 ├── server/                    ← Express API
 │   ├── .env.example           ← copy to .env
@@ -125,13 +126,14 @@ Hatsoff/
 │   │   ├── config.js          ← reads and validates environment variables
 │   │   ├── db/pool.js         ← PostgreSQL connection pool
 │   │   ├── db/run-sql.js      ← runs a .sql file (used by db:schema / db:seed)
+│   │   ├── db/migrate.js      ← applies pending db/migrations files (npm run db:migrate)
 │   │   ├── routes/api.js      ← URL → handler mapping, input validation
 │   │   ├── services/content.js← all SQL queries; shapes rows into JSON
 │   │   ├── seo.js             ← page <head> tags, 404 status, robots.txt, sitemap.xml
 │   │   └── middleware/
 │   │       ├── validate.js    ← zod-based param validation
 │   │       └── errors.js      ← HttpError, 404 and error-to-JSON handler
-│   └── test/                  ← api.test.js, site.test.js (+ fixtures/)
+│   └── test/                  ← api, site, history, migrate, staging tests (+ fixtures/)
 │
 └── client/                    ← React app
     ├── index.html             ← HTML shell, font links
@@ -231,6 +233,25 @@ erDiagram
         text value
         text description
     }
+    change_history {
+        bigserial id PK
+        timestamptz changed_at
+        bigint txid "same for one save"
+        text db_user
+        text client
+        text table_name
+        text key_column
+        text row_key
+        text action "INSERT|UPDATE|DELETE"
+        text_array changed_columns
+        jsonb old_row
+        jsonb new_row
+        text note
+    }
+    schema_migrations {
+        text filename PK
+        timestamptz applied_at
+    }
     home_highlights {
         serial id PK
         text title
@@ -261,7 +282,7 @@ erDiagram
     }
 ```
 
-Every table also has an `updated_at` column, which a trigger keeps current whenever a row changes.
+Every content table also has an `updated_at` column, which a trigger keeps current whenever a row changes, and a second trigger that records the change in `change_history` (§ 5.8). `schema_migrations` lists the migration files already applied (§ 5.9).
 
 ### 5.3 The tables
 
@@ -275,6 +296,8 @@ Every table also has an `updated_at` column, which a trigger keeps current whene
 | `home_highlights` | The four training-course cards | `GET /api/home` |
 | `contact_details` | Address, phone numbers, fax, email, website | `GET /api/site` → header bar, footer, Contact Us |
 | `news_items` | Press links (hidden unless `news_ticker_enabled = 'true'`) | `GET /api/site` |
+| `change_history` | Every addition, change and deletion in the 8 content tables, with old and new values | People, in DBeaver (`recent_changes` view, undo functions) |
+| `schema_migrations` | Which `db/migrations` files have been applied | `npm run db:migrate` |
 
 ### 5.4 Menus (`nav_links.menu`)
 
@@ -316,26 +339,82 @@ The first ten types sit in the page's content column (with `column_position = 'a
 - `pages.slug` must be lowercase-with-hyphens (`^[a-z0-9]+(-[a-z0-9]+)*$`) and unique.
 - `section_type`, `column_position`, `contact_details.kind` only accept the listed values (CHECK constraints).
 - `home_highlights.accent_color` must look like `#aabbcc`.
-- Deleting a page deletes its sections and their items (`ON DELETE CASCADE`). Deleting a menu parent deletes its dropdown children.
+- Deleting a page deletes its sections and their items (`ON DELETE CASCADE`). Deleting a menu parent deletes its dropdown children. These foreign keys are `DEFERRABLE INITIALLY IMMEDIATE`: checked immediately as usual, but `undo_transaction()` can postpone the check to the end of an undo.
 - **`is_active = false` hides a row** everywhere without deleting it. The seed uses this for content the original site kept but did not show.
 
 ### 5.7 How the database is created
 
 ```mermaid
 flowchart TD
-    A["npm run db:setup"] --> B["server/src/db/run-sql.js ../db/schema.sql"]
-    B --> C["DROP all tables, CREATE tables,<br/>indexes, updated_at triggers"]
-    C --> D["server/src/db/run-sql.js ../db/seed.sql"]
-    D --> E["BEGIN"]
-    E --> F["TRUNCATE all content tables"]
-    F --> G["INSERT settings, menus, pages,<br/>sections, items, highlights,<br/>news, contact details, 157 gallery photos"]
-    G --> H["COMMIT"]
-    H --> I["✔ Database ready"]
+    A["npm run db:setup"] --> B["run-sql.js ../db/schema.sql"]
+    B --> C["DROP content tables + schema_migrations<br/>(change_history is kept)<br/>CREATE tables, triggers, view,<br/>undo functions, apply_grants()"]
+    C --> D["migrate.js"]
+    D --> E["apply every file in db/migrations<br/>(each in its own transaction)"]
+    E --> F["run-sql.js ../db/seed.sql"]
+    F --> G["BEGIN<br/>SET LOCAL hatsoff.skip_history = on"]
+    G --> H["TRUNCATE content tables<br/>INSERT settings, menus, pages, sections,<br/>items, highlights, news, contact details"]
+    H --> I["COMMIT → ✔ database ready<br/>(nothing recorded in change_history)"]
 ```
 
-`run-sql.js` reads the file and sends it to PostgreSQL in one call, using `DATABASE_URL` from `server/.env`. The seed runs inside a transaction, so it either loads everything or nothing.
+`run-sql.js` reads a file and sends it to PostgreSQL in one call, using `DATABASE_URL` from `server/.env`. The seed runs inside a transaction, so it either loads everything or nothing. With `NODE_ENV=production`, `run-sql.js` refuses to run unless `--force` is given (`npm run db:setup:force`).
 
-> ⚠️ `db:setup` and `db:seed` **replace all content**. Any edits made directly in the database are lost. Back up first (see §14).
+> ⚠️ `db:setup` and `db:seed` **replace all content**. Any edits made directly in the database are lost. Back up first (see §14). On servers, they are used once, to create an empty database.
+
+### 5.8 Change history and undo
+
+Two triggers fire on every content row that is saved:
+
+```mermaid
+sequenceDiagram
+    participant E as Editor (DBeaver)
+    participant T as Content table
+    participant U as set_updated_at (BEFORE)
+    participant R as record_change (AFTER)
+    participant H as change_history
+
+    E->>T: UPDATE contact_details SET value = '080-…' WHERE id = 2
+    T->>U: row about to change
+    U-->>T: updated_at = now()
+    T->>R: row changed (OLD, NEW)
+    R->>R: which columns really changed?<br/>(none → record nothing)
+    R->>H: INSERT table, row key, action, changed columns,<br/>old_row, new_row, db_user, txid, client
+    Note over H: Editors can read but not alter it:<br/>record_change is SECURITY DEFINER
+```
+
+Undoing works from the recorded values:
+
+```mermaid
+flowchart TD
+    A["SELECT undo_change(id)"] --> B{"action?"}
+    B -- UPDATE --> C{"row still exactly as<br/>this change left it?"}
+    C -- no --> X["refuse: undo the later change first"]
+    C -- yes --> D["set the changed columns<br/>back to old_row"]
+    B -- DELETE --> E{"row exists again?"}
+    E -- yes --> X2["refuse"]
+    E -- no --> F["re-insert old_row<br/>(same id)"]
+    B -- INSERT --> G{"unchanged since, and<br/>nothing added inside it?"}
+    G -- no --> X3["refuse"]
+    G -- yes --> H["delete the row"]
+    D & F & H --> I["recorded too, with note<br/>'undo of change #id'"]
+    T["SELECT undo_transaction(txid)"] --> T2["SET CONSTRAINTS ALL DEFERRED"]
+    T2 --> T3["undo_change() for each change<br/>with that txid, newest first"]
+    T3 --> T4["foreign keys checked once at the end<br/>→ page + sections + items restored together"]
+```
+
+| Object | Purpose |
+|---|---|
+| `change_history` | One row per inserted, changed or deleted content row. Kept when `schema.sql` is re-run. |
+| `recent_changes` (view) | The same, newest first, with a readable `summary` such as `value: A → B` |
+| `undo_change(id)` | Undo one change; refuses (changing nothing) if newer work would be overwritten |
+| `undo_transaction(txid)` | Undo everything saved together, all or nothing |
+| `hatsoff.skip_history` | Session setting used by the seed to load content without recording it |
+| `apply_grants()` | Gives `hatsoff_web` / `hatsoff_editor` (from `db/roles.sql`) their permissions; re-run automatically by `schema.sql` |
+
+Not recorded: the seed, `TRUNCATE`, structure changes, and media files.
+
+### 5.9 Migrations: changing the structure of a live database
+
+`schema.sql` re-creates the tables, so it can only build a database from nothing. After launch, structure changes are numbered SQL files in `db/migrations/` (rules in its `README.md`). `npm run db:migrate` applies the ones not yet listed in `schema_migrations`, in name order, each in its own transaction. A failing file is rolled back and stops the run. Migrations never delete content, so they run on every deploy: first on staging, then on production.
 
 ---
 
@@ -725,7 +804,7 @@ sequenceDiagram
     participant V as Visitor's browser
 
     O->>DB: UPDATE contact_details SET value='080-25120199' WHERE label='Board No';
-    Note over DB: trigger updates updated_at
+    Note over DB: triggers update updated_at and<br/>record the change in change_history
     V->>API: next page load → GET /api/site
     API->>DB: SELECT … (fresh read, no server cache)
     DB-->>API: new value
@@ -792,7 +871,8 @@ flowchart LR
 | `DATABASE_URL` | required | `postgres://user:password@host:port/database` |
 | `DATABASE_SSL` | `false` | `true` for managed PostgreSQL that requires SSL |
 | `PORT` | `4000` | API port (and website port in production) |
-| `NODE_ENV` | `development` | `production` / `test` change logging |
+| `NODE_ENV` | `development` | `production` on staging and production servers; `test` for tests |
+| `SITE_ENV` | `development` | `staging`: robots.txt blocks everything, `X-Robots-Tag: noindex` on every response, noindex meta tag, "Staging" badge; `production`: the live site |
 | `DATABASE_POOL_MAX` | `10` | Max database connections |
 | `SITE_URL` | empty | Public site address for canonical links, social previews, sitemap |
 | `CORS_ORIGINS` | empty | Comma-separated origins allowed to call the API from another domain |
@@ -849,7 +929,40 @@ If a variable is wrong, the server refuses to start and prints exactly which one
 
 ---
 
-## 12. Development vs production
+## 12. Environments: development, staging, production
+
+```mermaid
+flowchart LR
+    subgraph LAPTOP["Developer laptop"]
+        L1["npm run dev:server + dev:client<br/>local PostgreSQL (Docker)"]
+    end
+    subgraph GH["GitHub: UID-lab/hatsoff"]
+        BS["branch staging"]
+        BM["branch main"]
+    end
+    subgraph SERVER["Server (Docker + Caddy)"]
+        subgraph STG["Staging · SITE_ENV=staging"]
+            SW["hatsoff-staging-web"] --> SD[("hatsoff-staging-db")]
+        end
+        subgraph PRD["Production · SITE_ENV=production"]
+            PW["hatsoff-production-web"] --> PD[("hatsoff-production-db")]
+        end
+        C["Caddy (HTTPS)"]
+    end
+    L1 -- "git push" --> BS
+    BS -- "deploy (§ README 6f)" --> SW
+    BS -- "merge when approved" --> BM
+    BM -- "deploy" --> PW
+    C -- "staging.hatsoff-training.com<br/>(password)" --> SW
+    C -- "www.hatsoff-training.com" --> PW
+    ED["Editors (DBeaver via SSH)"] -- "real content edits<br/>→ change_history" --> PD
+    PD -. "content copy before testing a release" .-> SD
+```
+
+- **Code** moves one way: laptop → `staging` branch → staging server → `main` branch → production. Each deploy builds the image, runs `db:migrate` as the owner, then restarts the website container (README § 6f).
+- **Content** is edited on production only. Staging gets a copy of production's content when needed (README § 6g), so releases are tested against real content.
+- **Isolation:** each environment has its own Docker network, database, volume, media folder and passwords. The staging website can't reach the production database.
+- **Search engines:** `SITE_ENV=staging` hides staging (robots.txt, `X-Robots-Tag`, meta tag), and Caddy puts it behind a password.
 
 ```mermaid
 flowchart TB
@@ -859,31 +972,31 @@ flowchart TB
         V -- "/api, /media (proxy)" --> E1["Express :4000<br/>node --watch"]
         E1 --> P1[("PostgreSQL")]
     end
-    subgraph PROD["Production (one process)"]
+    subgraph PROD["Staging / production (one process each)"]
         direction LR
-        B2["Browser"] --> E2["Express :PORT<br/>serves client/dist + /api + /media"]
+        B2["Browser"] --> CA["Caddy"] --> E2["Express :4000<br/>serves client/dist + /api + /media"]
         E2 --> P2[("PostgreSQL")]
     end
 ```
 
-| | Development | Production |
-|---|---|---|
-| Start | `npm run dev:server` + `npm run dev:client` | `npm run build` then `NODE_ENV=production npm start` |
-| Website URL | http://localhost:5173 | http://localhost:4000 (or your domain) |
-| Code changes | Picked up automatically | Rebuild and restart |
-| React | Development mode (extra checks, StrictMode double effects) | Optimised bundle |
-| Page `<head>` | Generic until React sets it | Real title/description/Open Graph from the DB, 404 status for unknown pages |
-| Packaging | — | `Dockerfile`: multi-stage build, production dependencies only, non-root, health check |
+| | Development | Staging | Production |
+|---|---|---|---|
+| Start | `npm run dev:server` + `npm run dev:client` | Docker (README § 6d) | Docker (README § 6d) |
+| Address | http://localhost:5173 | `https://staging.hatsoff-training.com` | `https://www.hatsoff-training.com` |
+| `NODE_ENV` / `SITE_ENV` | `development` / `development` | `production` / `staging` | `production` / `production` |
+| Code changes | Picked up automatically | Deploy from `staging` | Deploy from `main` |
+| Page `<head>` | Generic until React sets it | Real tags + noindex | Real title/description/Open Graph, 404 status for unknown pages |
+| Database login of the website | owner (local) | `hatsoff_web` (read-only) | `hatsoff_web` (read-only) |
 
 ---
 
 ## 13. Testing
 
-`npm test` runs 17 integration tests against the database in `DATABASE_URL`, which must be seeded first.
+`npm test` runs 29 integration tests, one file at a time, against the database in `DATABASE_URL`, which must be seeded first. They leave the content exactly as they found it.
 
 **`server/test/api.test.js`: the JSON API**
 1. `/api/health` reports the database as ok.
-2. `/api/site` returns the logo, menus (Testimonials has 2 children) and contact email.
+2. `/api/site` returns the logo, menus (Testimonials has 2 children), contact email and `environment`.
 3. `/api/home` returns a banner and 4 highlights.
 4. `/api/pages/board-of-directors` returns 4 directors (the inactive one is hidden).
 5. Invalid slug → 400 with details.
@@ -891,16 +1004,34 @@ flowchart TB
 7. Unknown API path → 404 JSON, and POST → 405.
 8. `/media/images/logo.jpg` is served as an image.
 
+**`server/test/history.test.js`: change history and undo**
+9. An edit is recorded with old and new values, and `undo_change` restores it (the undo is recorded with a note).
+10. A save without a real change, or with recording switched off, adds nothing.
+11. Deleting a page records its sections and items; `undo_transaction` restores all of them with the same ids.
+12. An old change can't be undone over a newer one, and nothing changes when refused.
+13. A page and section added together: undoing only the page is refused; undoing the save removes both.
+14. `recent_changes` gives a readable summary.
+
+**`server/test/migrate.test.js`: migrations**
+15. Pending migrations are applied once, in order, and recorded.
+16. A failing migration is rolled back completely and not recorded.
+
 **`server/test/site.test.js`: the website server** (uses a small fake `index.html` in `test/fixtures/dist`)
-9. Page HTML has the right title, description, canonical and `og:image`, and exactly one `<title>`.
-10. The home page title is the site name.
-11. Unknown pages return 404 with `noindex`.
-12. Database text with `<script>` and quotes is escaped in the head.
-13. `robots.txt` points to the sitemap; `sitemap.xml` lists exactly the active pages.
-14. `/facilities.html` → 301 `/facilities`, `/index.html` → 301 `/`.
-15. Security headers are present.
-16. API responses carry rate-limit headers.
-17. `run-sql.js` refuses to run the seed when `NODE_ENV=production` without `--force`.
+17. Page HTML has the right title, description, canonical and `og:image`, and exactly one `<title>`.
+18. The home page title is the site name.
+19. Unknown pages return 404 with `noindex`.
+20. Database text with `<script>` and quotes is escaped in the head.
+21. `robots.txt` points to the sitemap; `sitemap.xml` lists exactly the active pages.
+22. `/facilities.html` → 301 `/facilities`, `/index.html` → 301 `/`.
+23. Security headers are present.
+24. API responses carry rate-limit headers.
+25. `run-sql.js` refuses to run the seed when `NODE_ENV=production` without `--force`.
+
+**`server/test/staging.test.js`: `SITE_ENV=staging`**
+26. `robots.txt` blocks everything.
+27. Every response carries `X-Robots-Tag: noindex, nofollow`.
+28. Pages carry a noindex meta tag.
+29. `/api/site` reports `environment: staging` (the website shows the badge).
 
 **Quality checks done before release** (Lighthouse, production build):
 
@@ -947,6 +1078,14 @@ SELECT id, 'text', 'Careers', 'We are hiring…', 10 FROM pages WHERE slug = 'ca
 INSERT INTO nav_links (menu, label, url, sort_order) VALUES ('top', 'Careers', '/careers', 65);
 ```
 
+**Made a mistake?** Every edit is in the change history:
+
+```sql
+SELECT * FROM recent_changes LIMIT 20;   -- find it
+SELECT undo_change(123);                 -- undo one change
+SELECT undo_transaction(4567);           -- undo a whole save (e.g. a deleted page)
+```
+
 **Back up your content** before re-running the seed:
 
 ```bash
@@ -963,7 +1102,8 @@ docker compose exec db pg_dump -U hatsoff --data-only hatsoff > content-backup.s
 | Change how a section type looks | `client/src/components/sections/<Type>Section.jsx` |
 | **Add a new section type** | 1. Add the name to the CHECK list in `db/schema.sql`. 2. Create `XyzSection.jsx`. 3. Register it in `SectionRenderer.jsx` (and in `FULL_WIDTH_TYPES` if it is a full-width band). 4. Insert rows using it. 5. Document it in this guide. |
 | Add an API endpoint | Query in `services/content.js` → route in `routes/api.js` (wrap in `asyncHandler`, validate input) → test in `server/test/api.test.js` |
-| Add a column | `ALTER TABLE` (or edit `schema.sql` and re-seed), select it in `services/content.js`, use it in the component |
+| Add a column or table | New file in `db/migrations/` (rules in its README), `npm run db:migrate`, select it in `services/content.js`, use it in the component. Deploy to staging, then production. **Don't** edit `schema.sql` for a live database. |
+| Add a content table | As above, and in the same migration add its `updated_at` and history triggers and update `apply_grants()` |
 
 ---
 
@@ -976,13 +1116,14 @@ docker compose exec db pg_dump -U hatsoff --data-only hatsoff > content-backup.s
 - **Fixed:** Board of Directors column headers (they were swapped), broken sitemap links (`.aspx`, `.htm`, an unrelated external site).
 - **Removed:** "Best viewed at 1024 × 768", the SiteLock badge, and the old site's empty `bid/index.php` link.
 - **Limitations:**
-  - There is no admin UI or login, by design. Content is edited in the database.
+  - There is no admin UI or login, by design. Content is edited in the database; every edit is recorded in `change_history` and can be undone.
+  - The change history doesn't cover structure changes, the seed, `TRUNCATE` or media files; keep daily backups for those.
   - Old inner-page header photos are only 730 px wide, so they appear behind a dark overlay to hide the low resolution. Larger photos can be swapped in through `pages.banner_image_url`.
   - The video is low resolution (320×240) because the source was.
   - Images are not resized automatically. Upload web-sized files (about 1600 px or less).
   - The page *content* is drawn in the browser. Titles, descriptions and preview images are in the server's HTML, and Google runs JavaScript so it indexes the content, but crawlers that don't run JavaScript only see the head tags.
   - There is no frontend test suite (the server, API and SEO behaviour are covered). The UI was checked manually and with automated browser runs.
-  - There is no CI pipeline in the repository. Run `npm test` and `npm run build` before deploying.
+  - There is no CI pipeline in the repository. Run `npm test` and `npm run build` before deploying (and always deploy to staging first).
 
 ---
 
@@ -998,4 +1139,7 @@ docker compose exec db pg_dump -U hatsoff --data-only hatsoff > content-backup.s
 | **SPA** | Single-page application: one HTML page; React swaps content as you navigate |
 | **Outlet context** | React Router's way to pass data from `Layout` to the current page |
 | **Portal** | Rendering a component somewhere else in the DOM (used for the mobile menu) |
+| **Migration** | A numbered SQL file in `db/migrations` that changes the structure of a live database |
+| **txid** | Transaction id: the same for every change saved together; used by `undo_transaction` |
+| **Staging** | A private copy of the site where changes are checked before they go live |
 | **is_active** | Show/hide switch on every content row |

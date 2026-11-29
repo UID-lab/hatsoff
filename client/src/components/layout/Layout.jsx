@@ -28,6 +28,14 @@ export default function Layout() {
       </main>
       <ExtrasBand settings={settings} news={data?.news} />
       <Footer settings={settings} navigation={navigation} contact={contact} />
+      {data?.environment === 'staging' && (
+        <div
+          role="status"
+          className="pointer-events-none fixed bottom-4 left-4 z-[70] rounded-full bg-amber-400 px-4 py-2 font-display text-sm font-bold uppercase tracking-wider text-navy-950 shadow-lg"
+        >
+          Staging site · not live
+        </div>
+      )}
     </div>
   );
 }

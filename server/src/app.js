@@ -38,6 +38,13 @@ export function createApp({ clientDist = defaultClientDist } = {}) {
       crossOriginEmbedderPolicy: false,
     })
   );
+  // Staging must never appear in search results.
+  if (config.SITE_ENV === 'staging') {
+    app.use((req, res, next) => {
+      res.set('X-Robots-Tag', 'noindex, nofollow');
+      next();
+    });
+  }
   app.use(compression());
   if (config.NODE_ENV !== 'test') app.use(morgan(config.NODE_ENV === 'production' ? 'combined' : 'dev'));
 
