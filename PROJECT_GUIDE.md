@@ -1511,7 +1511,7 @@ docker compose exec db pg_dump -U hatsoff --data-only hatsoff > content-backup.s
 | Add a browser test | A new `client/e2e/<area>.spec.js`; helpers in `client/e2e/helpers.js`. Run one file: `npx --prefix client playwright test <area>` |
 | Change how the admin portal looks | `client/src/admin/` (`ui.jsx` for buttons and dialogs, `AdminLayout.jsx` for the frame) |
 | Add a column or table | New file in `db/migrations/` (rules in its README), `npm run db:migrate`, select it in `services/content.js`, use it in the component. Deploy to staging, then production. **Don't** edit `schema.sql` for a live database. |
-| Add a content table | As above, and in the same migration add its `updated_at` and history triggers and update `apply_grants()` |
+| Add a content table | As above, and in the same migration add its `updated_at` and history triggers and update `apply_grants()`, starting from its newest version (example and details in `db/migrations/README.md`) |
 
 ---
 
