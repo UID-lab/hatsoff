@@ -6,3 +6,6 @@ client/dist/
 
 # Images, PDFs and video (about 120 MB) are kept out of git; back them up separately
 server/public/media/
+
+# Browser test output (client/e2e)
+client/test-results/

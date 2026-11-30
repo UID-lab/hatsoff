@@ -15,6 +15,26 @@ pool.on('error', (err) => {
   console.error('Unexpected PostgreSQL client error', err);
 });
 
+// The admin portal writes through its own login (hatsoff_admin on servers), so the
+// public website can keep a read-only one. Locally both use DATABASE_URL.
+export const adminPool = config.ADMIN_DATABASE_URL
+  ? new pg.Pool({
+      connectionString: config.ADMIN_DATABASE_URL,
+      ssl: config.DATABASE_SSL ? { rejectUnauthorized: false } : undefined,
+      max: 5,
+      connectionTimeoutMillis: 5_000,
+      idleTimeoutMillis: 30_000,
+      statement_timeout: 15_000,
+      application_name: 'hatsoff-admin',
+    })
+  : pool;
+if (adminPool !== pool) adminPool.on('error', (err) => console.error('Unexpected PostgreSQL client error (admin)', err));
+
+export async function closePools() {
+  await pool.end();
+  if (adminPool !== pool) await adminPool.end();
+}
+
 export async function query(text, params) {
   const { rows } = await pool.query(text, params);
   return rows;

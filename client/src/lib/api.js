@@ -1,3 +1,5 @@
+import { inPreview, previewGet } from './preview.js';
+
 const BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
 export class ApiError extends Error {
@@ -8,6 +10,14 @@ export class ApiError extends Error {
 }
 
 export async function apiGet(path, { signal } = {}) {
+  // In the admin portal's preview frame the content comes from the portal (see preview.js).
+  if (inPreview) {
+    try {
+      return await previewGet(path);
+    } catch (err) {
+      throw new ApiError(err.status || 0, err.message);
+    }
+  }
   let res;
   try {
     res = await fetch(`${BASE}/api${path}`, { signal, headers: { Accept: 'application/json' } });

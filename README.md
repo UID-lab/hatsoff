@@ -5,6 +5,9 @@ A modern, database-driven rebuild of [www.hatsoff-training.com](https://www.hats
 - **Frontend:** React 18 + React Router 7 + Tailwind CSS, built with Vite (`client/`)
 - **Backend:** Express 4 JSON API (`server/`)
 - **Database:** PostgreSQL. All site content (text, images, links, menus, contact details) lives in the database (`db/`)
+- **Admin portal** at `/admin`: log in to change every text, image, link, menu and setting, with a formatting toolbar, a live preview before saving and drag-and-drop ordering; upload, rename and delete files (photos are resized automatically); see or undo every change. Forgotten passwords are reset by email
+- **Tests**: server tests and browser tests of the website and the portal (`npm test`)
+- **API documentation** (Swagger / OpenAPI) at `/api/docs`. Admin logins are JWTs: a cookie in the portal, `Authorization: Bearer` for API tools
 
 > 📘 **How it all works** (architecture, database design, request flows and diagrams): see **[PROJECT_GUIDE.md](PROJECT_GUIDE.md)**.
 
@@ -26,12 +29,21 @@ npm run db:setup
 # 4. get images / PDFs (only if server/public/media is empty)
 bash scripts/fetch-media.sh
 
-# 5. run (two terminals)
+# 5. create your admin-portal login (asks for a password)
+npm run admin:create -- --email you@example.com --name "Your Name"
+
+# 6. run (two terminals)
 npm run dev:server     # API on http://localhost:4000
 npm run dev:client     # website on http://localhost:5173
 ```
 
-Open **http://localhost:5173**. The rest of this file explains each step and what to do when something goes wrong.
+| Open | For |
+|---|---|
+| **http://localhost:5173** | the website |
+| **http://localhost:5173/admin** | the admin portal (§ 5a) |
+| **http://localhost:5173/api/docs** | the API documentation (§ 5c) |
+
+The rest of this file explains each step and what to do when something goes wrong.
 
 ---
 
@@ -111,11 +123,18 @@ CREATE DATABASE hatsoff OWNER hatsoff;
 npm run db:setup
 ```
 
-It creates the tables (`db/schema.sql`), applies any structure changes (`db/migrations`), then loads the content (`db/seed.sql`). Expected output:
+It creates the tables (`db/schema.sql`), applies the structure changes in `db/migrations` (for example the admin portal's tables), then loads the content (`db/seed.sql`). Expected output:
 ```
 ✔ Applied ../db/schema.sql
-✔ Database structure is up to date (no pending migrations)
+✔ Applied migration 0001_admin_portal.sql
+✔ Applied migration 0002_password_reset.sql
 ✔ Applied ../db/seed.sql
+```
+Admin-portal logins are kept when you run it again; only the content is reloaded.
+
+**Already had the project running before the admin portal?** Don't reload anything; just add the new tables:
+```bash
+npm run db:migrate
 ```
 
 > ⚠️ `db:setup` (and `npm run db:seed`) **wipe and reload all content**. Don't run them on a database whose content someone has edited, unless you have a backup:
@@ -178,6 +197,68 @@ npm run dev:server        # terminal 1
 npm run dev:client        # terminal 2
 ```
 
+### 5a. Admin portal
+
+Content is changed in the admin portal: **http://localhost:5173/admin** (on a server: `https://…/admin`).
+
+**First time only**, create your login. It asks twice for a password of at least 12 characters:
+```bash
+npm run admin:create -- --email you@example.com --name "Your Name"
+```
+Then log in at `/admin` with that email and password.
+
+| In the portal | What you can do |
+|---|---|
+| **Dashboard** | Quick links, the number of rows in each table, the latest changes |
+| **Pages**, **Page sections**, **Section items**, **Home training cards** | Every page: title, header photo, search description, and each block of text, list, table, gallery, video and card. **Sections ›** and **Items ›** go one level deeper; **View** opens the page on the site. Drag rows by their handle to change the order |
+| **Menus & links** | All menus (top bar, main menu, footer, tab strips, sitemap) and their dropdowns |
+| **Site settings**, **Contact details**, **News items** | Logo, footer text, header button, on/off switches, phone numbers, address, press links |
+| **Media library** | Upload images (JPG, PNG, WebP, GIF), PDFs and videos (MP4, WebM). Photos are resized to fit 2000 px, turned upright, and stripped of hidden camera and GPS details. Each file shows where it is used; **Rename** (links follow) and **Delete** (only when unused) both have **Undo**. Admins can also make the images already there web-sized. In any image or link field, **Choose…** / **File…** picks one |
+| **Change history** | Every change, who made it and when. **Undo** one change, or **Undo all** for everything saved together |
+| **Users** (admins only) | Add people, choose their role, set a new password, deactivate them |
+| **Your account** | Change your password |
+
+- **Saving publishes straight away**: visitors see the change on their next page load. To hide something without deleting it, switch off **Visible on the site**.
+- **Preview before saving:** in any editor, **Preview** shows the real page with your change, next to the form (or over it on a phone), and follows your typing. Switch between desktop, tablet and phone widths, or to another page. Nothing is saved until you press **Save changes**.
+- **Order:** show one group (for example *Page sections* with the *Page* filter set, or a menu's *Dropdown links*) and drag rows by their ⠿ handle, or focus a handle and press Space, the arrow keys and Space. The new order is live at once, with **Undo**.
+- **Formatting:** text blocks have a toolbar for **bold**, *italic*, links and lists (Ctrl/⌘ + B, I, K). It writes simple marks (`**bold**`, `*italic*`, `[text](/page)`, `- item`), so you can also type them, for example in DBeaver.
+- **Deleting** asks first, and the message that follows has an **Undo** button. Deleting a page also deletes its sections and items; Undo brings them all back.
+- **Roles:** *editors* change all content, upload files and undo changes; *admins* can also manage users. Users are never deleted, only deactivated, so the history always shows who did what.
+- **Forgot your password?** Click it on the login page and you get an email with a link (it works once, for 60 minutes). In development nothing is emailed: the email is printed in the API terminal (`npm run dev:server`), so copy the link from there. On servers this needs the email settings (§ 6d step 3). An admin can also set a new password under **Users**, or run `npm run admin:password -- --email you@example.com`.
+- A login lasts 12 hours. It's a JWT kept in a cookie that page scripts can't read. Logging out, changing your password, or an admin changing your role or deactivating you, logs you out on every device.
+
+### 5b. Run the tests
+
+Once, download the browser the tests use:
+```bash
+npm run test:setup
+```
+Then, with the database running:
+```bash
+npm test
+```
+This runs the server tests (`npm run test:server`, about 10 seconds) and then the browser tests (`npm run test:e2e`, about a minute), which click through the website and the admin portal in a real browser. Either can be run on its own.
+
+The browser tests never touch your content or images: each run creates a throwaway database next to yours (`hatsoff_e2e`) and a temporary media folder, starts its own server on port 4400, and removes everything afterwards. If one fails, a screenshot and a report are in `client/test-results/e2e/` (open the report with `npx --prefix client playwright show-report client/test-results/e2e/report`).
+
+### 5c. API documentation (Swagger)
+
+**http://localhost:5173/api/docs** lists every API endpoint with its parameters and example answers, and lets you try each one in the browser (**Try it out**). The same description as an OpenAPI 3.1 file is at `/api/openapi.json`, for Postman, Insomnia or code generators.
+
+- The public endpoints (`/api/site`, `/api/pages/{slug}` …) work straight away.
+- For the admin endpoints, get a token: run **POST /admin/token** with your email and password, copy `access_token` from the answer, click **Authorize** and paste it under `bearerAuth`. All admin endpoints then work for 12 hours.
+  (Alternatively log in at `/admin` in the same browser, click **Authorize** and enter `1` as `adminHeader`.)
+- To switch the documentation off on a server, set `API_DOCS_ENABLED=false`.
+
+The same token works in Postman, curl or your own scripts. Get one:
+```bash
+curl -s -X POST http://localhost:4000/api/admin/token -H 'Content-Type: application/json' -d '{"email":"you@example.com","password":"YOUR_PASSWORD"}'
+```
+then send it with every request:
+```bash
+curl -s http://localhost:4000/api/admin/me -H 'Authorization: Bearer PASTE_THE_ACCESS_TOKEN'
+```
+
 ---
 
 ## 6. Staging and production
@@ -199,9 +280,10 @@ Open http://localhost:4000. In production mode the server also provides `/robots
 | Purpose | Test every change before visitors see it | The live website |
 | Address | `https://staging.hatsoff-training.com` (password-protected) | `https://www.hatsoff-training.com` |
 | Code | git branch **`staging`** | git branch **`main`** |
-| Database | its own, a copy of production's content | the real content, edited in DBeaver |
+| Database | its own, a copy of production's content | the real content, edited in the admin portal |
+| Admin portal | `https://staging.hatsoff-training.com/admin`, its own users | `https://www.hatsoff-training.com/admin` |
 | `SITE_ENV` | `staging` (hidden from Google, "Staging" badge on every page) | `production` |
-| Media | its own copy of `server/public/media` | `server/public/media` |
+| Media | its own copy of `server/public/media` | `server/public/media` (uploads are saved here) |
 
 Both run on one server, fully separated: their own containers, database, Docker network, folder and passwords. (Two servers work the same way; just run each set of steps on its own server.) The diagram in PROJECT_GUIDE.md § 12 shows how code and content move between them.
 
@@ -255,21 +337,35 @@ docker run -d --name hatsoff-$ENV-db --network hatsoff-$ENV --restart unless-sto
   -p 127.0.0.1:$DBPORT:5432 postgres:16-alpine
 ```
 
-**3. Settings.** Create `/opt/hatsoff/$ENV/server/.env`. This is the staging version; for production use `SITE_ENV=production`, `hatsoff-production-db` and `https://www.hatsoff-training.com`:
+**3. Settings.** Create `/opt/hatsoff/$ENV/server/.env`. This is the staging version; for production use `SITE_ENV=production`, `hatsoff-production-db` (twice) and `https://www.hatsoff-training.com`:
 ```
 NODE_ENV=production
 SITE_ENV=staging
 PORT=4000
 DATABASE_URL=postgres://hatsoff_web:WEB_PASSWORD@hatsoff-staging-db:5432/hatsoff
+ADMIN_DATABASE_URL=postgres://hatsoff_admin:ADMIN_PASSWORD@hatsoff-staging-db:5432/hatsoff
+JWT_SECRET=PASTE_THE_OUTPUT_OF_openssl_rand_-hex_32
 SITE_URL=https://staging.hatsoff-training.com
 TRUST_PROXY=1
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=no-reply@hatsoff-training.com
+SMTP_PASS=MAIL_PASSWORD
+MAIL_FROM=HATSOFF Website <no-reply@hatsoff-training.com>
 ```
+- Choose `WEB_PASSWORD` and `ADMIN_PASSWORD` (strong, different); step 6 gives them to the logins.
+- Create `JWT_SECRET` with `openssl rand -hex 32`, **a different one for each environment**. It signs the login tokens; without it the admin portal stays switched off.
+- **Email** (for "Forgot your password?"): the SMTP details of a mailbox that may send email. Your email provider gives these, for example Google Workspace (`smtp.gmail.com`, port 587, an *app password*) or Microsoft 365 (`smtp.office365.com`, port 587); a sending service such as Amazon SES, Brevo or Mailgun works too. For port 465 also add `SMTP_SECURE=true`. Reset links point to `SITE_URL`, so it must be right. Without these settings everything else works, and an admin sets new passwords instead.
+- On production, add `API_DOCS_ENABLED=false` if the API documentation shouldn't be public.
 
 **4. Media.** From your laptop:
 ```bash
 rsync -av ~/Desktop/Hatsoff/server/public/media/ root@SERVER_IP:/opt/hatsoff/staging/server/public/media/
 ```
-(and again with `production` in the target path.)
+(and again with `production` in the target path.) Then, on the server, let the website (which runs as user id 1000) save uploads there. Repeat this after every `rsync`:
+```bash
+sudo chown -R 1000:1000 /opt/hatsoff/$ENV/server/public/media
+```
 
 **5. Build, create the tables, load the content.** This runs as the owner, once, on an empty database:
 ```bash
@@ -279,10 +375,11 @@ docker run --rm --network hatsoff-$ENV --env-file server/.env \
   hatsoff-web:$ENV npm run db:setup:force
 ```
 
-**6. Logins** for the website (`hatsoff_web`, read-only) and for editors (`hatsoff_editor`). The last two commands ask for a password. Use `WEB_PASSWORD` from step 3 for `hatsoff_web`:
+**6. Database logins** for the website (`hatsoff_web`, read-only), the admin portal (`hatsoff_admin`) and DBeaver (`hatsoff_editor`). The `\password` commands ask for a password: use `WEB_PASSWORD` and `ADMIN_PASSWORD` from step 3, and a new one for `hatsoff_editor`:
 ```bash
 docker exec -i hatsoff-$ENV-db psql -U hatsoff -d hatsoff < db/roles.sql
 docker exec -it hatsoff-$ENV-db psql -U hatsoff -d hatsoff -c '\password hatsoff_web'
+docker exec -it hatsoff-$ENV-db psql -U hatsoff -d hatsoff -c '\password hatsoff_admin'
 docker exec -it hatsoff-$ENV-db psql -U hatsoff -d hatsoff -c '\password hatsoff_editor'
 ```
 
@@ -290,8 +387,15 @@ docker exec -it hatsoff-$ENV-db psql -U hatsoff -d hatsoff -c '\password hatsoff
 ```bash
 docker run -d --name hatsoff-$ENV-web --network hatsoff-$ENV --restart unless-stopped \
   --env-file server/.env \
-  -v /opt/hatsoff/$ENV/server/public/media:/app/server/public/media:ro hatsoff-web:$ENV
+  -v /opt/hatsoff/$ENV/server/public/media:/app/server/public/media hatsoff-web:$ENV
 ```
+
+**8. The first admin-portal login.** It asks for a password:
+```bash
+docker run --rm -it --network hatsoff-$ENV --env-file server/.env hatsoff-web:$ENV \
+  npm run admin:create -- --email you@example.com --name "Your Name"
+```
+Log in at `https://…/admin` and add everyone else under **Users**. Each environment has its own users.
 
 ### 6e. Addresses and HTTPS (once, for both)
 
@@ -351,13 +455,17 @@ docker run --rm --network hatsoff-$ENV --env-file server/.env \
 docker rm -f hatsoff-$ENV-web
 docker run -d --name hatsoff-$ENV-web --network hatsoff-$ENV --restart unless-stopped \
   --env-file server/.env \
-  -v /opt/hatsoff/$ENV/server/public/media:/app/server/public/media:ro hatsoff-web:$ENV
+  -v /opt/hatsoff/$ENV/server/public/media:/app/server/public/media hatsoff-web:$ENV
 ```
 Check: `https://…/api/health` shows `"ok"`. **Never run `db:setup` / `db:seed` on a server again after step 5 of § 6d**; they replace all content.
 
+> **A server set up before the admin portal existed** needs these once, around its first deploy of this version: add `ADMIN_DATABASE_URL`, `JWT_SECRET` and the email settings to its `server/.env` (§ 6d step 3); run the `db/roles.sql` and `\password hatsoff_admin` commands (§ 6d step 6); run the `chown` from § 6d step 4; deploy as above (`db:migrate` adds the admin tables); then create the first login (§ 6d step 8). (If a server already has `SESSION_SECRET` from an earlier version, rename it to `JWT_SECRET`.)
+
 ### 6g. Content in each environment
 
-- **Real content is edited on production only**, in DBeaver, as `hatsoff_editor` (see § 10). Use DBeaver's **SSH** tab: SSH host = the server; database host `127.0.0.1`, port `5432` for production or `5433` for staging. Every edit is recorded in the change history and can be undone.
+- **Real content is edited on production only**, in the admin portal: `https://www.hatsoff-training.com/admin` (§ 5a). DBeaver also works, as `hatsoff_editor` (see § 10): use its **SSH** tab with SSH host = the server, database host `127.0.0.1`, port `5432` for production or `5433` for staging. Every edit, from either, is recorded in the change history and can be undone.
+- **Uploaded files** are saved in that environment's media folder. Copy production's to staging together with the content (below).
+- **Images that were there before** (copied with `rsync`) can be made web-sized from the portal: **Media library → Make existing images web-sized → Check images** (admins). The originals are kept in `media/.originals`; delete that folder once you're happy. Deleted files wait 30 days in `media/.trash`. Neither folder is ever shown on the site.
 - **Staging's content is a copy.** Refresh it from production before testing a release. It overwrites staging's content (not its history):
   ```bash
   docker exec hatsoff-production-db pg_dump -U hatsoff --data-only --disable-triggers \
@@ -366,14 +474,23 @@ Check: `https://…/api/health` shows `"ok"`. **Never run `db:setup` / `db:seed`
   docker exec hatsoff-staging-db psql -U hatsoff -d hatsoff -c "TRUNCATE site_settings, nav_links, pages, page_sections, section_items, home_highlights, news_items, contact_details RESTART IDENTITY CASCADE"
   docker exec -i hatsoff-staging-db psql -U hatsoff -d hatsoff -v ON_ERROR_STOP=1 < /tmp/content.sql > /dev/null
   ```
-  `pg_dump` warns about "circular foreign-key constraints on nav_links"; that's expected and harmless here.
+  `pg_dump` warns about "circular foreign-key constraints on nav_links"; that's expected and harmless here. Then copy the media files (it adds and updates files, and deletes none):
+  ```bash
+  sudo rsync -a /opt/hatsoff/production/server/public/media/ /opt/hatsoff/staging/server/public/media/
+  sudo chown -R 1000:1000 /opt/hatsoff/staging/server/public/media
+  ```
+  Admin-portal users are not copied: each environment keeps its own.
 - To try out content on staging, edit staging's database (port `5433`). Remember the next refresh overwrites it.
 
 ### 6h. Production checklist
 
 - [ ] Staging and production both set up (§ 6d), each with its own passwords; the staging address asks for a password.
 - [ ] `NODE_ENV=production`, the right `SITE_ENV` and `SITE_URL`, and `TRUST_PROXY=1` in each `.env`.
-- [ ] The website connects as `hatsoff_web`; people edit as `hatsoff_editor` (or their own login, see `db/roles.sql`); the owner password is used only for setup and migrations.
+- [ ] The website connects as `hatsoff_web` and the admin portal as `hatsoff_admin` (`ADMIN_DATABASE_URL`); the owner password is used only for setup and migrations.
+- [ ] `JWT_SECRET` set, different on staging and production; the first admin created (§ 6d step 8); every person has their own portal login.
+- [ ] Email settings in place, and "Forgot your password?" tried once on each environment (the link must open that environment's address).
+- [ ] The media folder is writable by the website (`chown -R 1000:1000`, no `:ro`) and is part of the daily backup: uploads are only there.
+- [ ] Decided whether the API documentation stays public on production (`API_DOCS_ENABLED=false` hides it).
 - [ ] Daily backups of the production database and media, copied off the server; one test restore done.
 - [ ] Uptime monitoring on `https://www.hatsoff-training.com/api/health`.
 - [ ] Home page wording and alt texts reviewed (PROJECT_GUIDE.md § 15).
@@ -397,6 +514,18 @@ Check: `https://…/api/health` shows `"ok"`. **Never run `db:setup` / `db:seed`
 | `API_CACHE_SECONDS` | `0` | Browser cache for API responses (`0` = edits show immediately) |
 | `RATE_LIMIT_PER_MINUTE` | `300` | API requests per minute per IP (`0` = off) |
 | `TRUST_PROXY` | `0` | Number of reverse proxies in front of the app (usually `1` in production) |
+| `JWT_SECRET` | empty | Signs the admin login tokens (JWT, HS256); 32+ characters (`openssl rand -hex 32`). **Required on servers**, different per environment; without it the portal is off. Changing it logs everyone out |
+| `ADMIN_DATABASE_URL` | empty (= `DATABASE_URL`) | Database login of the admin portal; `hatsoff_admin` on servers |
+| `MAX_UPLOAD_MB` | `25` | Largest file the media library accepts |
+| `IMAGE_MAX_PX` | `2000` | Uploaded JPG/PNG/WebP photos are scaled down to fit this many pixels (`0` = keep as uploaded) |
+| `MEDIA_DIR` | empty | Where the media folder is; empty = `server/public/media` |
+| `LOGIN_LIMIT_PER_15_MIN` | `10` | Admin login attempts per 15 minutes per IP address |
+| `API_DOCS_ENABLED` | `true` | Swagger documentation at `/api/docs` and `/api/openapi.json` |
+| `SMTP_HOST` | empty | Mail server for password-reset emails. Empty: emails are printed in the API log (development); on servers "Forgot your password?" is then off |
+| `SMTP_PORT` | `587` | `587` (STARTTLS) or `465` (with `SMTP_SECURE=true`) |
+| `SMTP_SECURE` | `false` | `true` for TLS from the start (port 465) |
+| `SMTP_USER` / `SMTP_PASS` | empty | Login of the sending mailbox |
+| `MAIL_FROM` | `SMTP_USER` | Sender, e.g. `HATSOFF Website <no-reply@hatsoff-training.com>` |
 
 **`client/.env`** (optional): `VITE_API_BASE_URL`. Set it only when the API is hosted on a different domain.
 
@@ -415,7 +544,14 @@ Check: `https://…/api/health` shows `"ok"`. **Never run `db:setup` / `db:seed`
 | `npm run dev:client` | Start the website dev server |
 | `npm run build` | Production build of the website |
 | `npm start` | Start the API (and the built website, if `client/dist` exists) |
-| `npm test` | 29 automated tests: API, website server, change history and undo, migrations, staging mode (needs a seeded database) |
+| `npm run admin:create -- --email … --name "…" [--role editor]` | Create an admin-portal login (asks for the password; role `admin` unless `--role editor`) |
+| `npm run admin:password -- --email …` | Set a new password for a portal login (and reactivate it) |
+| `npm run admin:list` | List the portal logins |
+| `npm run media:optimize` | Lists the images in the media folder that are too large or would get much smaller; `-- --apply` makes them web-sized (originals kept in `media/.originals`) |
+| `npm test` | All tests: server tests, then browser tests (§ 5b) |
+| `npm run test:server` | 73 server tests: public API, admin API (logins, JWT, password reset, uploads, reordering, preview, media), API documentation, website server, change history and undo, migrations, staging mode (needs a migrated, seeded database, and the media files from § 4 for one test). Never sends real email |
+| `npm run test:e2e` | 25 browser tests of the website and the admin portal, on a throwaway database and media folder |
+| `npm run test:setup` | Once: download the browser for the browser tests |
 | `docker compose up -d` / `stop` / `down -v` | Start / stop / delete the Docker database (`-v` deletes its data) |
 | `docker compose exec db psql -U hatsoff` | Open a SQL prompt on the Docker database |
 
@@ -445,24 +581,44 @@ Inside `server/` the scripts are named `dev`, `start`, `db:setup`, `test`. Insid
 | `Change #… cannot be undone: … was changed or deleted after it` | A newer edit exists for that row | Undo the newer change first (see `recent_changes`) |
 | `must be owner of table …` in DBeaver | Editors can't change table structure | Structure changes go in a migration (`db/migrations`) |
 | `npm audit` warnings in `client/` | Old dependency versions | Already updated to Vite 8 / React Router 7. Run `npm run install:all` again; don't use `npm audit fix --force` |
+| Admin login says *"The admin portal is switched off: set JWT_SECRET"* | `NODE_ENV=production` without `JWT_SECRET` | Add `JWT_SECRET=` + the output of `openssl rand -hex 32` to `server/.env`, restart |
+| *"Password reset by email is not set up on this server"* | `SMTP_HOST` or `SITE_URL` missing (servers) | Add the email settings and `SITE_URL` (§ 6d step 3), restart. The server log warns about this at startup |
+| The reset email doesn't arrive | Spam folder, wrong address, or wrong SMTP settings | Check spam. The server log shows `Password-reset email failed: …` with the mail server's reason. Gmail/Microsoft 365 need an *app password*, and `MAIL_FROM` must be an address the mailbox may send as |
+| Reset email in development? | Nothing is sent without `SMTP_HOST` | It's printed in the `npm run dev:server` terminal; open the link from there |
+| *"This reset link is invalid, has already been used or has expired"* | Older than 60 minutes, used already, or a newer link was requested | Ask for a new link and use the newest email |
+| API tool gets `401 The token is invalid or has expired` | Token older than 12 hours, or you logged out / changed your password | Get a new one from `POST /api/admin/token` |
+| *"Wrong email or password"* although it's right | Login deactivated, or it belongs to the other environment | Ask an admin (**Users**), or `npm run admin:password -- --email …`, which also reactivates it |
+| *"Too many login attempts"* | 10 tries in 15 minutes from one address | Wait 15 minutes. Behind a proxy, `TRUST_PROXY=1` so people aren't all counted as one address |
+| *"The media folder is read-only on this server…"* when uploading | The website can't write to `server/public/media` | Server: `sudo chown -R 1000:1000 /opt/hatsoff/$ENV/server/public/media`, and start the container without `:ro` (§ 6f) |
+| `relation "admin_users" does not exist` | The admin migration hasn't run | `npm run db:migrate` (servers: § 6f) |
+| Logged out of the portal | 12 hours passed, or your password/role changed, or `JWT_SECRET` changed | Log in again |
+| `/api/docs` gives 404 | `API_DOCS_ENABLED=false` | Set it to `true` and restart |
+| No drag handles in a list | The list mixes groups (e.g. sections of several pages), or a search is active | Set the filter it suggests (e.g. one *Page*), clear the search |
+| Preview says *"This change can't be shown yet: …"* | The change couldn't be saved either (e.g. a required field is empty) | Fix the field it names |
+| *"… is still in use"* when deleting a file | Pages or settings still use it | The dialog lists them: change those first, or rename the file instead |
+| Browser tests: *"Could not create the test database"* | Your database user may not create databases | As a superuser: `ALTER ROLE hatsoff CREATEDB` (Docker's user already can), or set `E2E_DATABASE_URL` to an empty database the tests may use |
+| Browser tests: *"Executable doesn't exist"* | The test browser isn't installed | `npm run test:setup` |
+| Browser tests: *"The test server did not start"* / port 4400 in use | Something else uses port 4400 | `E2E_PORT=4410 npm run test:e2e` |
 
 ---
 
 ## 10. Editing content
 
-All content is edited in the database, for example with DBeaver (see PROJECT_GUIDE.md § 14 for the table reference and more SQL examples):
+Use the **admin portal** (§ 5a): everything on the site can be changed there.
+
+The database can also be edited directly, for example with DBeaver (see PROJECT_GUIDE.md § 14 for the table reference and more SQL examples):
 
 ```sql
 UPDATE contact_details SET value = '080-25120101' WHERE label = 'Board No';
 ```
 
-Refresh the site and the new number appears in the header bar, footer and Contact Us page.
+Either way, refresh the site and the new number appears in the header bar, footer and Contact Us page. In text blocks, `**bold**`, `*italic*`, `[link text](/page)` and lines starting with `- ` (a list) are shown formatted, whichever way you edit.
 
 ### Change history and undo
 
-Every addition, change and deletion in the content tables is recorded automatically in `change_history`: old and new values, which login made it, when, and from which program. Nothing extra is needed; it works the same from DBeaver, SQL or anything else.
+Every addition, change and deletion in the content tables is recorded automatically in `change_history`: old and new values, who made it, when, and from which program. Nothing extra is needed; it works the same from the admin portal, DBeaver, SQL or anything else.
 
-See what changed, newest first:
+In the admin portal it's the **Change history** page, with **Undo** buttons. In SQL, see what changed, newest first:
 ```sql
 SELECT * FROM recent_changes LIMIT 50;
 ```
@@ -470,7 +626,7 @@ SELECT * FROM recent_changes LIMIT 50;
 | Column | Meaning |
 |---|---|
 | `id` | Number of the change; use it to undo |
-| `changed_at`, `db_user` | When, and by which database login |
+| `changed_at`, `db_user`, `app_user` | When, which database login, and which admin-portal user (empty for DBeaver/SQL edits) |
 | `table_name`, `row_key` | Which row (its `id`, or the `key` in `site_settings`) |
 | `action` | `INSERT` (added), `UPDATE` (changed), `DELETE` (removed) |
 | `summary` | e.g. `value: 080-25120100 → 080-25120101` |
@@ -495,10 +651,11 @@ SELECT undo_transaction(4567);  -- everything saved together (use this after del
 | Login | Used by | Can |
 |---|---|---|
 | `hatsoff` (owner) | `db:setup`, `db:migrate` only | Everything. Don't use it for day-to-day editing |
-| `hatsoff_editor` | People editing content | Add, change and delete content rows; read the history; undo. **Cannot** drop or empty tables, change their structure, or alter the history |
+| `hatsoff_admin` | The admin portal (`ADMIN_DATABASE_URL`) | Add, change and delete content rows; read the history; undo; manage portal users. **Cannot** change table structure, delete portal users, or alter the history |
+| `hatsoff_editor` | People editing in DBeaver | Add, change and delete content rows; read the history; undo. **Cannot** drop or empty tables, change their structure, or alter the history |
 | `hatsoff_web` | The website | Read content only |
 
-To record **who** made each change, give each person their own login instead of sharing `hatsoff_editor`: `CREATE ROLE jane LOGIN IN ROLE hatsoff_editor;` then `\password jane`. All logins are created by `db/roles.sql`.
+These are *database* logins, created by `db/roles.sql`. People log in to the admin portal with their own portal login (§ 5a), and the history shows their email. For DBeaver, to record **who** made each change, give each person their own database login instead of sharing `hatsoff_editor`: `CREATE ROLE jane LOGIN IN ROLE hatsoff_editor;` then `\password jane`.
 
 > ⚠️ `npm run db:setup` (local only) replaces all content with the original. The change history is kept, but restoring from it isn't intended for a full reset; use a backup:
 > `docker compose exec db pg_dump -U hatsoff --data-only hatsoff > content-backup.sql`
@@ -514,8 +671,8 @@ Hatsoff/
 ├── package.json         root scripts (install:all, db:setup, dev:server, dev:client …)
 ├── docker-compose.yml   local PostgreSQL
 ├── Dockerfile           production image
-├── client/              React + Tailwind website
-├── server/              Express API (+ public/media files)
+├── client/              React + Tailwind website (src/admin: the admin portal; e2e: browser tests)
+├── server/              Express API (src/admin: admin API, src/openapi.js: API docs; public/media files)
 ├── db/                  schema.sql, seed.sql, roles.sql (logins), migrations/ (structure changes)
 └── scripts/             fetch-media.sh
 ```

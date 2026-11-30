@@ -3,7 +3,10 @@
 #
 #   docker build -t hatsoff-web .
 #   docker run -p 4000:4000 --env-file server/.env \
-#     -v "$PWD/server/public/media:/app/server/public/media:ro" hatsoff-web
+#     -v "$PWD/server/public/media:/app/server/public/media" hatsoff-web
+#
+# The media folder must be writable by user id 1000 (the admin portal saves uploads there):
+#   sudo chown -R 1000:1000 server/public/media
 
 # ---- 1. build the client ----
 FROM node:22-alpine AS client

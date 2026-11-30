@@ -1,6 +1,7 @@
 import { resolveUrl } from '../../lib/api.js';
 import SmartLink from '../SmartLink.jsx';
 import Icon from '../Icon.jsx';
+import { RichInline } from '../RichText.jsx';
 
 /** Full-width home hero: photo, gradient, eyebrow, headline, intro and buttons. */
 export default function HeroSection({ section }) {
@@ -30,7 +31,11 @@ export default function HeroSection({ section }) {
               {section.heading}
             </h1>
           )}
-          {section.body && <p className="mt-6 max-w-xl text-lg leading-8 text-navy-100/85 sm:text-xl">{section.body}</p>}
+          {section.body && (
+            <p className="mt-6 max-w-xl text-lg leading-8 text-navy-100/85 sm:text-xl">
+              <RichInline text={section.body} dark />
+            </p>
+          )}
           <div className="mt-10 flex flex-wrap gap-4">
             {section.linkUrl && (
               <SmartLink href={section.linkUrl} className="btn-primary !px-7 !py-3.5 !text-base">

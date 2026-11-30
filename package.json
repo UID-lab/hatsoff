@@ -11,8 +11,15 @@
     "dev:client": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
     "start": "npm --prefix server start",
-    "test": "npm --prefix server test",
+    "test": "npm run test:server && npm run test:e2e",
     "db:setup:force": "npm --prefix server run db:setup:force",
-    "db:migrate": "npm --prefix server run db:migrate"
+    "db:migrate": "npm --prefix server run db:migrate",
+    "admin:create": "npm --prefix server run admin:create --",
+    "admin:password": "npm --prefix server run admin:password --",
+    "admin:list": "npm --prefix server run admin:list",
+    "media:optimize": "npm --prefix server run media:optimize --",
+    "test:server": "npm --prefix server test",
+    "test:e2e": "npm --prefix client run test:e2e --",
+    "test:setup": "npm --prefix client run test:e2e:install"
   }
 }

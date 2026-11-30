@@ -1,5 +1,6 @@
 import { resolveUrl, safeHref } from '../../lib/api.js';
 import Heading from './Heading.jsx';
+import { RichInline } from '../RichText.jsx';
 
 /** Native video player with a cover picture. */
 export default function VideoSection({ section }) {
@@ -19,7 +20,11 @@ export default function VideoSection({ section }) {
         >
           <source src={resolveUrl(src)} type="video/mp4" />
         </video>
-        {section.body && <figcaption className="bg-white px-5 py-4 text-sm text-slate-600">{section.body}</figcaption>}
+        {section.body && (
+          <figcaption className="bg-white px-5 py-4 text-sm text-slate-600">
+            <RichInline text={section.body} />
+          </figcaption>
+        )}
       </figure>
     </section>
   );

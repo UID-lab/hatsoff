@@ -42,6 +42,13 @@ export function createPageHandler(indexHtmlPath) {
   return async (req, res, next) => {
     try {
       const pathname = req.path.replace(/\/+$/, '') || '/';
+      // The admin portal: never indexed, never cached.
+      if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+        const html = template
+          .replace(/<title>[\s\S]*?<\/title>/, '<title>Admin · HATSOFF</title>')
+          .replace('</head>', '    <meta name="robots" content="noindex, nofollow" />\n  </head>');
+        return res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' }).type('html').send(html);
+      }
       const slug = pathname === '/' ? 'home' : pathname.slice(1).toLowerCase();
       const { page, settings } = SLUG.test(slug) ? await loadMeta(slug) : { page: null, settings: {} };
 

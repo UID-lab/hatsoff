@@ -87,3 +87,13 @@ test('db scripts refuse to wipe content in production without --force', () => {
   }
   assert.match(out, /Refusing to run seed\.sql/);
 });
+
+test('admin portal pages are served but never indexed or cached', async () => {
+  for (const url of ['/admin', '/admin/login', '/admin/t/pages']) {
+    const res = await request(app).get(url).expect(200).expect('Content-Type', /html/);
+    assert.match(res.text, /<title>Admin · HATSOFF<\/title>/);
+    assert.match(res.text, /<meta name="robots" content="noindex, nofollow" \/>/);
+    assert.equal(res.headers['x-robots-tag'], 'noindex, nofollow');
+    assert.equal(res.headers['cache-control'], 'no-store');
+  }
+});

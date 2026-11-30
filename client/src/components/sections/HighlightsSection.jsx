@@ -1,6 +1,6 @@
 import { usePageData } from '../../hooks/usePageData.js';
 import { resolveUrl } from '../../lib/api.js';
-import { LineBreaks } from '../RichText.jsx';
+import { RichInline } from '../RichText.jsx';
 import SmartLink from '../SmartLink.jsx';
 import Icon from '../Icon.jsx';
 import { SectionIntro } from './Heading.jsx';
@@ -37,7 +37,7 @@ export default function HighlightsSection({ section }) {
               <div className="flex flex-1 flex-col p-6">
                 <h3 className="font-display text-xl font-bold leading-snug text-navy-950">{h.title}</h3>
                 <p className="mt-3 flex-1 text-[15px] leading-7 text-slate-600">
-                  <LineBreaks text={h.summary} />
+                  <RichInline text={h.summary} />
                 </p>
                 <span className="link-arrow mt-6 text-sm">
                   {h.linkLabel}

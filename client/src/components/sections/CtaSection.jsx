@@ -2,6 +2,7 @@ import { useOutletContext } from 'react-router-dom';
 import { resolveUrl } from '../../lib/api.js';
 import SmartLink from '../SmartLink.jsx';
 import Icon from '../Icon.jsx';
+import { RichInline } from '../RichText.jsx';
 
 /** Call-to-action band, with the main phone number from contact_details. */
 export default function CtaSection({ section }) {
@@ -19,7 +20,11 @@ export default function CtaSection({ section }) {
           <div className="flex flex-col gap-10 lg:flex-row lg:items-center lg:justify-between">
             <div className="max-w-2xl">
               {section.heading && <h2 className="font-display text-3xl font-bold tracking-tight text-white sm:text-5xl">{section.heading}</h2>}
-              {section.body && <p className="mt-5 text-lg leading-8 text-navy-100/85">{section.body}</p>}
+              {section.body && (
+                <p className="mt-5 text-lg leading-8 text-navy-100/85">
+                  <RichInline text={section.body} dark />
+                </p>
+              )}
             </div>
             <div className="flex shrink-0 flex-col gap-4 sm:flex-row lg:flex-col xl:flex-row">
               {section.linkUrl && (

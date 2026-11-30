@@ -279,8 +279,9 @@ BEGIN
   END LOOP;
 END $$;
 
--- Readable list, newest first.
-CREATE OR REPLACE VIEW recent_changes AS
+-- Readable list, newest first. (Dropped first: migrations may have added columns to it.)
+DROP VIEW IF EXISTS recent_changes;
+CREATE VIEW recent_changes AS
 SELECT h.id,
        h.changed_at,
        h.db_user,

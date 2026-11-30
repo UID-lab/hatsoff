@@ -15,7 +15,7 @@ This guide explains how the HATSOFF Helicopter Training website works from start
 9. [Media files (images, PDFs, video)](#9-media-files-images-pdfs-video)
 10. [Configuration](#10-configuration)
 11. [Error handling](#11-error-handling)
-12. [Development vs production](#12-development-vs-production)
+12. [Environments: development, staging, production](#12-environments-development-staging-production)
 13. [Testing](#13-testing)
 14. [How to make common changes](#14-how-to-make-common-changes)
 15. [Content decisions and known limitations](#15-content-decisions-and-known-limitations)
@@ -32,7 +32,8 @@ The original was a 2010-era static HTML site: every word was typed into the HTML
 - **looks modern** (responsive React + Tailwind design that works on phones, tablets and desktops);
 - **stores all content in PostgreSQL**: every heading, paragraph, list item, table row, image path, alt text, menu link, phone number and footer line;
 - **serves that content through a small JSON API** (Express);
-- **lets the owner change the site by editing database rows**, with no code change and no redeploy.
+- **lets the owner change the site in an admin portal** (`/admin`: forms with a formatting toolbar, a live preview before saving, drag-and-drop ordering, a media library that resizes, renames and safely deletes files, change history with undo, password reset by email) or by editing database rows directly, with no code change and no redeploy;
+- **documents its API** with OpenAPI / Swagger (`/api/docs`).
 
 The React code contains layout and styling, not copy. If you want to change what the site *says*, change the database. If you want to change how the site *looks*, change the React components.
 
@@ -45,17 +46,24 @@ Three pieces work together:
 ```mermaid
 flowchart LR
     subgraph Browser["Visitor's browser"]
-        UI["React app<br/>(HTML, CSS, JS)"]
+        UI["React website<br/>(HTML, CSS, JS)"]
+    end
+    subgraph EditorBrowser["Editor's browser"]
+        ADM["Admin portal<br/>/admin"]
     end
 
     subgraph Server["Node.js server (Express)"]
-        API["/api/*<br/>JSON endpoints"]
+        API["/api/*<br/>public JSON, read-only"]
+        AAPI["/api/admin/*<br/>login, edit, upload, undo"]
+        DOCS["/api/docs<br/>Swagger"]
         MEDIA["/media/*<br/>images, PDFs, video"]
         STATIC["/ (production only)<br/>built React files"]
     end
 
     subgraph DB["PostgreSQL"]
         T["8 content tables"]
+        HIS["change_history"]
+        AU["admin_users"]
     end
 
     FILES[("server/public/media<br/>files on disk")]
@@ -67,6 +75,12 @@ flowchart LR
     UI -- "&lt;img src='/media/...'&gt;" --> MEDIA
     MEDIA --- FILES
     STATIC -. "first page load" .-> UI
+    ADM -- "login cookie +<br/>X-Hatsoff-Admin header" --> AAPI
+    AAPI -- "who is logged in?" --> AU
+    AAPI -- "INSERT / UPDATE / DELETE" --> T
+    T -- "triggers record every change" --> HIS
+    AAPI -- "uploads (resized)" --> FILES
+    AAPI -- "password-reset links" --> SMTP[("Mail server<br/>(SMTP)")]
 ```
 
 What happens when someone visits a page:
@@ -77,6 +91,13 @@ What happens when someone visits a page:
 4. Express queries PostgreSQL and returns the page as JSON.
 5. React draws each block of content with the matching component.
 6. Images, PDFs and the video referenced in that JSON are loaded from `/media/...`.
+
+What happens when an editor saves a change in the admin portal:
+
+1. The portal sends the changed fields to `/api/admin/tables/<table>/rows/<id>` with the login cookie, which holds a signed JSON Web Token (JWT).
+2. Express checks the login and the input, then writes the row in one transaction labelled with the editor's email.
+3. Database triggers record the old and new values in `change_history`.
+4. The next visitor's page load reads the new value. Nothing is cached on the server, and nothing needs rebuilding.
 
 ---
 
@@ -96,7 +117,14 @@ What happens when someone visits a page:
 | Other middleware | **compression**, **cors**, **morgan**, **express-rate-limit** | gzip, cross-origin (optional), request logging, API rate limiting |
 | Deployment | **Dockerfile** (node:22-alpine, multi-stage, non-root) | One container serves website + API + media |
 | Database | **PostgreSQL 13+** (Docker image `postgres:16-alpine`) | Stores all content |
-| Tests | **node:test** + **supertest** | API integration tests |
+| Admin portal | **React** (same app, loaded only at `/admin`) | A separate 58 kB bundle; visitors never download it |
+| Admin logins | **jose** (JSON Web Tokens, HS256) + Node **crypto** (scrypt password hashes) | Standard tokens: a cookie for the portal, `Authorization: Bearer` for API tools; no session table |
+| Email | **nodemailer** (SMTP) | Password-reset links |
+| File uploads | **multer** | Media-library uploads, checked by their content |
+| Image processing | **sharp** (libvips) | Resizes uploaded photos (and existing ones on request), turns them upright, removes camera/GPS data |
+| Drag and drop | **@dnd-kit** | Reordering rows with mouse, touch or keyboard, with screen-reader announcements |
+| API documentation | **OpenAPI 3.1** + **swagger-ui-express** | Interactive documentation at `/api/docs` |
+| Tests | **node:test** + **supertest**; **Playwright** | Server/API integration tests; browser tests of the website and the admin portal |
 
 ---
 
@@ -114,8 +142,11 @@ Hatsoff/
 ├── db/
 │   ├── schema.sql             ← base tables, change history, undo functions, permissions
 │   ├── seed.sql               ← INSERTs all site content
-│   ├── roles.sql              ← logins for servers: hatsoff_web (read-only), hatsoff_editor
+│   ├── roles.sql              ← database logins for servers: hatsoff_web (read-only),
+│   │                             hatsoff_admin (admin portal), hatsoff_editor (DBeaver)
 │   └── migrations/            ← numbered structure changes for live databases (+ README rules)
+│       ├── 0001_admin_portal.sql ← admin_users, "who" in the history, hatsoff_admin permissions
+│       └── 0002_password_reset.sql ← reset-link columns on admin_users
 │
 ├── server/                    ← Express API
 │   ├── .env.example           ← copy to .env
@@ -130,20 +161,43 @@ Hatsoff/
 │   │   ├── routes/api.js      ← URL → handler mapping, input validation
 │   │   ├── services/content.js← all SQL queries; shapes rows into JSON
 │   │   ├── seo.js             ← page <head> tags, 404 status, robots.txt, sitemap.xml
-│   │   └── middleware/
-│   │       ├── validate.js    ← zod-based param validation
-│   │       └── errors.js      ← HttpError, 404 and error-to-JSON handler
-│   └── test/                  ← api, site, history, migrate, staging tests (+ fixtures/)
+│   │   ├── openapi.js         ← the API description shown at /api/docs
+│   │   ├── mail.js            ← sends email over SMTP (or prints it, in development)
+│   │   ├── paths.js           ← where the media folder is (MEDIA_DIR)
+│   │   ├── middleware/
+│   │   │   ├── validate.js    ← zod-based param validation
+│   │   │   └── errors.js      ← HttpError, 404 and error-to-JSON handler, friendly DB messages
+│   │   └── admin/             ← the admin API (/api/admin)
+│   │       ├── routes.js      ← login, tables, history/undo, media, users endpoints
+│   │       ├── auth.js        ← login check, roles, X-Hatsoff-Admin header, asAdmin()
+│   │       ├── session.js     ← JWTs (jose): create and check them; cookie and Bearer header
+│   │       ├── passwords.js   ← scrypt hashing, password rules
+│   │       ├── passwordReset.js ← "Forgot your password?" links and emails
+│   │       ├── tables.js      ← which tables/columns are editable, labels, help, input conversion
+│   │       ├── media.js       ← list and upload files (type and content checks)
+│   │       ├── images.js      ← makes uploaded photos web-sized (sharp)
+│   │       ├── optimizeMedia.js ← the same for images already in the library
+│   │       ├── mediaUsage.js  ← where a file is used; moves links when it is renamed
+│   │       ├── media-cli.js   ← npm run media:optimize
+│   │       └── cli.js         ← npm run admin:create / admin:password / admin:list
+│   └── test/                  ← api, admin, openapi, site, history, migrate, staging tests
+│                                 (+ fixtures/, setup.js: tests run with NODE_ENV=test;
+│                                 e2e-env.js: the throwaway database for the browser tests)
 │
 └── client/                    ← React app
     ├── index.html             ← HTML shell, font links
     ├── vite.config.js         ← dev server on 5173, proxies /api and /media to :4000
+    ├── playwright.config.js   ← browser tests (npm run test:e2e)
+    ├── e2e/                   ← the browser tests: one file per area (editing, ordering,
+    │                             preview, formatting, media, users, password reset …),
+    │                             global-setup.js, login.setup.js, helpers.js
     ├── tailwind.config.js     ← brand colours, fonts, shadows
     └── src/
         ├── main.jsx           ← mounts <App/> inside <BrowserRouter>
-        ├── App.jsx            ← routes: "/" → HomePage, "/:slug" → ContentPage
+        ├── App.jsx            ← routes: "/admin/*" → admin portal, "/" → HomePage, "/:slug" → ContentPage
         ├── index.css          ← Tailwind layers + shared classes (.btn-primary, .card …)
         ├── lib/api.js         ← fetch wrapper, media URL helper
+        ├── lib/preview.js     ← preview mode: content from the admin portal, not the API
         ├── hooks/
         │   ├── useApi.js      ← fetch JSON for a path, with loading/error state
         │   ├── useSite.jsx    ← loads /api/site once, shares it via context
@@ -152,14 +206,28 @@ Hatsoff/
         ├── pages/
         │   ├── HomePage.jsx   ← GET /api/home, renders its sections
         │   └── ContentPage.jsx← GET /api/pages/:slug, hero + sections
-        └── components/
-            ├── layout/        ← Header, NavMenu, MobileMenu, PageHero, Footer, Layout …
-            ├── sections/      ← one component per section_type + SectionRenderer
-            ├── SmartLink.jsx  ← chooses router Link vs <a> for a URL
-            ├── RichText.jsx   ← paragraphs, line breaks, **bold**
-            ├── Icon.jsx       ← inline SVG icons
-            ├── StatusMessage.jsx ← loading skeleton, 404/error screen
-            └── ErrorBoundary.jsx ← catches crashes, shows a message instead of a blank page
+        ├── components/
+        │   ├── layout/        ← Header, NavMenu, MobileMenu, PageHero, Footer, Layout …
+        │   ├── sections/      ← one component per section_type + SectionRenderer
+        │   ├── SmartLink.jsx  ← chooses router Link vs <a> for a URL
+        │   ├── RichText.jsx   ← formatted text: paragraphs, bold, italic, links, lists
+        │   ├── Icon.jsx       ← inline SVG icons
+        │   ├── StatusMessage.jsx ← loading skeleton, 404/error screen
+        │   └── ErrorBoundary.jsx ← catches crashes, shows a message instead of a blank page
+        └── admin/             ← the admin portal (§ 7.7)
+            ├── AdminApp.jsx   ← its routes; loaded only when someone opens /admin
+            ├── AuthContext.jsx← who is logged in; table descriptions
+            ├── api.js         ← fetch wrapper for /api/admin (sends X-Hatsoff-Admin)
+            ├── AdminLayout.jsx← sidebar, top bar, phone menu
+            ├── Dashboard.jsx, TablePage.jsx, RowEditor.jsx, HistoryPage.jsx,
+            │   MediaPage.jsx, UsersPage.jsx, AccountPage.jsx ← screens
+            ├── LoginPage.jsx, ForgotPasswordPage.jsx, ResetPasswordPage.jsx
+            │   (+ AuthScreen.jsx, their shared frame) ← logging in
+            ├── fields.jsx     ← one form field per kind of value (text, switch, image, link …)
+            ├── MediaLibrary.jsx ← file grid: upload, rename, delete; also the image picker
+            ├── PreviewPane.jsx ← the live preview beside the editor
+            ├── ui.jsx         ← buttons, dialogs, messages (toasts), confirm questions
+            └── format.js      ← dates, sizes, row titles
 ```
 
 ---
@@ -247,6 +315,20 @@ erDiagram
         jsonb old_row
         jsonb new_row
         text note
+        text app_user "admin-portal user, if any"
+    }
+    admin_users {
+        serial id PK
+        text email UK "lowercase; the login name"
+        text name
+        text role "admin | editor"
+        text password_hash "scrypt"
+        int session_version "bumped to log out everywhere"
+        bool is_active
+        timestamptz last_login_at
+        text password_reset_hash "SHA-256 of the reset-link token"
+        timestamptz password_reset_expires_at
+        timestamptz password_reset_sent_at
     }
     schema_migrations {
         text filename PK
@@ -296,7 +378,8 @@ Every content table also has an `updated_at` column, which a trigger keeps curre
 | `home_highlights` | The four training-course cards | `GET /api/home` |
 | `contact_details` | Address, phone numbers, fax, email, website | `GET /api/site` → header bar, footer, Contact Us |
 | `news_items` | Press links (hidden unless `news_ticker_enabled = 'true'`) | `GET /api/site` |
-| `change_history` | Every addition, change and deletion in the 8 content tables, with old and new values | People, in DBeaver (`recent_changes` view, undo functions) |
+| `change_history` | Every addition, change and deletion in the 8 content tables, with old and new values, and who made it | Admin portal (Change history page); DBeaver (`recent_changes` view, undo functions) |
+| `admin_users` | Admin-portal logins: email, name, role (`admin` or `editor`), password hash, active or not, the pending password-reset link (as a hash) | `/api/admin/login`, `/token`, `/password/*`, the Users page, `npm run admin:*` |
 | `schema_migrations` | Which `db/migrations` files have been applied | `npm run db:migrate` |
 
 ### 5.4 Menus (`nav_links.menu`)
@@ -334,6 +417,8 @@ Every content table also has an `updated_at` column, which a trigger keeps curre
 
 The first ten types sit in the page's content column (with `column_position = 'aside'` moving a block to the right-hand column). The last six are **full-width** bands. The home page is made only of full-width sections.
 
+**Formatting in `body`** (and in `home_highlights.summary`): `**bold**`, `*italic*`, `***both***` and `[link text](/page)` everywhere; in text, list, table, link and split blocks also paragraphs (a blank line), bulleted lists (lines starting with `- `) and numbered lists (`1. `). Hero, CTA, image and video blocks show one paragraph, so lists aren't used there. The admin portal's toolbar writes this; `client/src/components/RichText.jsx` draws it.
+
 ### 5.6 Rules the database enforces
 
 - `pages.slug` must be lowercase-with-hyphens (`^[a-z0-9]+(-[a-z0-9]+)*$`) and unique.
@@ -366,7 +451,7 @@ Two triggers fire on every content row that is saved:
 
 ```mermaid
 sequenceDiagram
-    participant E as Editor (DBeaver)
+    participant E as Editor (admin portal or DBeaver)
     participant T as Content table
     participant U as set_updated_at (BEFORE)
     participant R as record_change (AFTER)
@@ -377,7 +462,7 @@ sequenceDiagram
     U-->>T: updated_at = now()
     T->>R: row changed (OLD, NEW)
     R->>R: which columns really changed?<br/>(none → record nothing)
-    R->>H: INSERT table, row key, action, changed columns,<br/>old_row, new_row, db_user, txid, client
+    R->>H: INSERT table, row key, action, changed columns,<br/>old_row, new_row, db_user, app_user, txid, client
     Note over H: Editors can read but not alter it:<br/>record_change is SECURITY DEFINER
 ```
 
@@ -395,7 +480,7 @@ flowchart TD
     B -- INSERT --> G{"unchanged since, and<br/>nothing added inside it?"}
     G -- no --> X3["refuse"]
     G -- yes --> H["delete the row"]
-    D & F & H --> I["recorded too, with note<br/>'undo of change #id'"]
+    D & F & H --> I["recorded too, with note<br/>'undo of change #35;id'"]
     T["SELECT undo_transaction(txid)"] --> T2["SET CONSTRAINTS ALL DEFERRED"]
     T2 --> T3["undo_change() for each change<br/>with that txid, newest first"]
     T3 --> T4["foreign keys checked once at the end<br/>→ page + sections + items restored together"]
@@ -408,7 +493,8 @@ flowchart TD
 | `undo_change(id)` | Undo one change; refuses (changing nothing) if newer work would be overwritten |
 | `undo_transaction(txid)` | Undo everything saved together, all or nothing |
 | `hatsoff.skip_history` | Session setting used by the seed to load content without recording it |
-| `apply_grants()` | Gives `hatsoff_web` / `hatsoff_editor` (from `db/roles.sql`) their permissions; re-run automatically by `schema.sql` |
+| `hatsoff.app_user` | Session setting the admin API sets inside each save (the portal user's email); recorded as `app_user`, so the history shows *who* even though the portal always uses the same database login |
+| `apply_grants()` | Gives `hatsoff_web` / `hatsoff_admin` / `hatsoff_editor` (from `db/roles.sql`) their permissions; re-run by `schema.sql`, the admin migration and `roles.sql` |
 
 Not recorded: the seed, `TRUNCATE`, structure changes, and media files.
 
@@ -458,10 +544,14 @@ flowchart TD
 
     P -- "/api/*" --> RL["rate limit<br/>RATE_LIMIT_PER_MINUTE per IP → 429"]
     RL --> CO["cors (only if CORS_ORIGINS set)"]
-    CO --> MG{"GET / HEAD / OPTIONS?"}
+    CO --> AD{"/api/admin/* ?"}
+    AD -- yes --> ADR["admin router (§ 6.8)<br/>header check, login, roles,<br/>edits, uploads, history"]
+    AD -- no --> MG{"GET / HEAD / OPTIONS?"}
     MG -- no --> E405["405 Method not allowed"]
     MG -- yes --> CC["Cache-Control header"]
-    CC --> RT["routes/api.js"]
+    CC --> DC{"/api/docs or<br/>/api/openapi.json?"}
+    DC -- "yes (API_DOCS_ENABLED)" --> SW["Swagger UI / OpenAPI file (§ 6.9)"]
+    DC -- no --> RT["routes/api.js"]
     RT -- "no route matched" --> E404["404 JSON"]
 
     P -- "/media/*" --> ST["express.static(server/public/media)<br/>7-day cache, range requests for video"]
@@ -472,9 +562,11 @@ flowchart TD
     P -- "anything else" --> SPA{"client/dist exists?<br/>(production)"}
     SPA -- "/assets/*" --> AS["hashed JS/CSS/fonts<br/>cached 1 year (immutable)"]
     SPA -- "page URL" --> PH["createPageHandler (seo.js)<br/>index.html + real title, description,<br/>canonical, Open Graph, image preload<br/>200, or 404 + noindex"]
+    SPA -- "/admin/*" --> APG["index.html titled 'Admin · HATSOFF'<br/>noindex, no-store"]
     SPA -- "no build (dev)" --> N404["404, use Vite on :5173"]
 
     RT -- "thrown error" --> ERR["errorHandler → JSON {error:{status,message}}"]
+    ADR -- "thrown error" --> ERR
     ST -- "file missing" --> ERR
     SM -- "DB error" --> ERR
     PH -- "DB error" --> ERR
@@ -482,7 +574,7 @@ flowchart TD
 
 ### 6.3 API endpoints
 
-All endpoints are read-only and return JSON.
+The public endpoints below are read-only and return JSON. Changes go through the admin endpoints (§ 6.8). Every endpoint is also described, with parameters and examples, at `/api/docs` (§ 6.9).
 
 | Method & path | Returns | Built from |
 |---|---|---|
@@ -574,7 +666,9 @@ flowchart LR
 
 ### 6.6 `GET /api/site` runs four queries in parallel
 
-`Promise.all([getSettings(), getNavigation(), getContactDetails(), getNews()])`. Settings come back as one flat object, e.g. `{ "logo_url": "/media/images/logo.jpg", "header_cta_label": "Book Your Training", … }`.
+`getSettings()`, `getNavigation()`, `getContactDetails()` and `getNews()` run at the same time, each on its own pooled connection. Settings come back as one flat object, e.g. `{ "logo_url": "/media/images/logo.jpg", "header_cta_label": "Book Your Training", … }`.
+
+The admin preview (§ 6.8) calls the same functions on its single connection, inside a transaction that is rolled back. One connection runs one query at a time, so there `lookups()` in `content.js` runs them one after another.
 
 ### 6.7 Page HTML for search engines and link previews (`seo.js`)
 
@@ -602,6 +696,138 @@ sequenceDiagram
 - All database text is HTML-escaped before it goes into the page.
 - `/sitemap.xml` lists every active page with its `updated_at` date; `/robots.txt` points to it.
 
+### 6.8 The admin API (`/api/admin`)
+
+The admin portal talks to these endpoints. They are the only part of the API that changes anything.
+
+| Method & path | Who | Does |
+|---|---|---|
+| `POST /api/admin/login` | anyone | Checks email and password, puts a JWT in the session cookie (10 attempts per 15 minutes per IP) |
+| `POST /api/admin/token` | anyone | The same check, but returns the JWT for API tools to send as `Authorization: Bearer …` (shares the login limit) |
+| `POST /api/admin/logout` | anyone | Ends every token of that user (on every device) and clears the cookie |
+| `POST /api/admin/password/forgot` | anyone | Emails a reset link if the address has an account; always the same answer (5 per 15 minutes per IP) |
+| `POST /api/admin/password/reset` | anyone with a link | Sets a new password with the token from the link; logs the user out everywhere |
+| `GET /api/admin/me` | logged in | The user and the environment |
+| `POST /api/admin/me/password` | logged in | Change your own password (needs the current one); your other devices are logged out |
+| `GET /api/admin/summary` | logged in | Row counts and the latest changes (dashboard) |
+| `GET /api/admin/tables` | logged in | Every editable table: columns, labels, help, kind of field, choices |
+| `GET /api/admin/tables/:table/rows` | logged in | All rows of a table, plus the options for its drop-downs |
+| `POST /api/admin/tables/:table/rows` | logged in | Add a row (201) |
+| `PUT /api/admin/tables/:table/rows/:id` | logged in | Change the fields sent, nothing else (`site_settings` uses its `key` as `:id`) |
+| `DELETE /api/admin/tables/:table/rows/:id` | logged in | Delete; returns the `txid` that undoes it |
+| `GET /api/admin/history` | logged in | Change history; filters `table`, `rowKey`, `before`, `limit` |
+| `POST /api/admin/history/:id/undo` | logged in | `undo_change(id)` |
+| `POST /api/admin/history/transactions/:txid/undo` | logged in | `undo_transaction(txid)` |
+| `POST /api/admin/tables/:table/reorder` | logged in | New order for one whole group (e.g. every section of a page): `sort_order` 10, 20, 30 … in one undoable save |
+| `POST /api/admin/preview` | logged in | What a public endpoint would return with an unsaved change (applied, then rolled back) |
+| `GET` / `POST /api/admin/media` | logged in | List files with how often each is used / upload one (form field `file`) |
+| `GET /api/admin/media/usage?path=` | logged in | Where one file is used |
+| `POST /api/admin/media/rename` | logged in | Rename a file; links to it change in the same save |
+| `DELETE /api/admin/media?path=` / `POST /api/admin/media/restore` | logged in | Delete an unused file to the trash (30 days) / bring it back |
+| `POST /api/admin/media/optimize` | admins | Make existing images web-sized (`apply: false` reports only) |
+| `GET` / `POST /api/admin/users`, `PUT /api/admin/users/:id`, `POST /api/admin/users/:id/password` | admins | List and add portal users, change their name, role or active state, set a new password |
+
+Logging in, then saving a change:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant B as Browser (admin portal)
+    participant A as /api/admin router
+    participant DB as PostgreSQL
+
+    B->>A: POST /login {email, password}<br/>+ X-Hatsoff-Admin: 1
+    A->>A: header present? (else 403)<br/>under the rate limit? (else 429)
+    A->>DB: SELECT … FROM admin_users WHERE email = $1
+    A->>A: verify the scrypt hash<br/>(a dummy hash for unknown emails,<br/>so both cases take the same time)
+    A-->>B: Set-Cookie hatsoff_admin = JWT {sub, sv, iat, exp, iss, aud} signed HS256<br/>HttpOnly · SameSite=Strict · Secure · Path=/api/admin · 12 h
+    B->>A: PUT /tables/contact_details/rows/8 {value}<br/>cookie + X-Hatsoff-Admin
+    A->>A: JWT genuine? (HS256 only, issuer, audience, expiry, else 401)
+    A->>DB: user still active, same session_version? (else 401)
+    A->>A: known table? valid input? (else 404, or 400 per field)
+    A->>DB: BEGIN · set_config('hatsoff.app_user', email)<br/>UPDATE … RETURNING * · COMMIT
+    Note over DB: triggers: updated_at, and change_history<br/>with app_user = the email
+    A-->>B: the saved row (JSON)
+```
+
+- **The forms come from the database.** `GET /tables` reads the columns from `information_schema` and adds labels, help texts, choices and the kind of field (text, long text, switch, number, drop-down, image, link, colour, list) from `server/src/admin/tables.js`. A new column shows up in the portal without code changes.
+- **Only what changed is sent.** `PUT` updates only the fields in the request, so two people editing different fields of one row don't overwrite each other.
+- **Database rules become sentences.** A duplicate slug or an unknown block type is refused by the database, and `errors.js` turns the constraint name into a message such as "Another page already uses this slug".
+- **JSON Web Tokens.** A login produces a standard JWT (RFC 7519), signed with `JWT_SECRET` (HS256). Its claims: `sub` (user id), `sv` (the user's `session_version`), `iat`/`exp` (issued, expires after 12 hours), `iss`/`aud` (this site). Only HS256 is accepted (no `alg: none`, no algorithm switching), and no email, role or password is inside. The portal keeps it in an HttpOnly cookie that page scripts can't read; API tools get it from `POST /token` and send `Authorization: Bearer <token>`. Requests with a Bearer token don't need the `X-Hatsoff-Admin` header, because a browser never adds that token by itself; a `Basic` login added by a proxy (staging) is ignored.
+- **Logging out everywhere.** Logging out, changing a password, changing someone's role or deactivating them increases `session_version`. Every request compares the token's `sv` with the database, so all older tokens stop working at once, cookies and Bearer tokens alike.
+- **Uploads** (`media.js`): JPG, PNG, WebP, GIF, PDF, MP4 and WebM only. The first bytes must match the type, so a renamed script is refused, and SVG is never accepted because it can contain scripts. Names are cleaned (`My Photo.JPG` → `my-photo.jpg`), an existing file is never overwritten (`-2`, `-3` … is added), and `MAX_UPLOAD_MB` limits the size.
+- **Photos are made web-sized** (`images.js`, with sharp). JPG, PNG and WebP images are turned upright (phones often store photos sideways with an orientation tag), scaled down to fit `IMAGE_MAX_PX` (2000 px by default, never enlarged), stripped of hidden data such as camera details and GPS location, and re-compressed. An image that needs none of this and wouldn't get at least 10 % smaller is kept byte for byte, so nothing is recompressed for no gain. GIFs and animated images are kept as uploaded. The answer says what happened, e.g. 4000×3000, 8.1 MB → 2000×1500, 650 KB.
+- **Reordering** (`POST …/reorder`): the ids must be one complete group, as `orderGroup` in `GET /tables` defines it (sections of one page, items of one section, links of one menu level). Mixed groups are refused (400), and so is a list that changed meanwhile (409), so a stale screen can't scramble the order.
+- **Preview** (`POST /preview`): opens a transaction, sets `hatsoff.skip_history`, applies the change exactly as a save would (same validation, so it fails the same way), builds the JSON with the same code as the public API (`contentFor()` in `services/content.js`), and always rolls back. It is exempt from the general API rate limit because it reloads while someone types; it needs a login.
+- **Renaming a file** checks every text value of the 8 content tables for its path (whole paths only: `a.jpg` doesn't match `a.jpg.bak`), renames the file, and changes those values in one save noted "file renamed: … → …". If that save fails, the file is renamed back.
+- **Deleting a file** is refused while anything uses it (409, with the list). Otherwise the file moves to `media/.trash` for 30 days; `/media/restore` puts it back. Dot-folders such as `.trash` and `.originals` are never served.
+- **Rules for users:** there is always at least one active admin; nobody can deactivate themselves or remove their own admin role; users are deactivated, never deleted.
+- **Switched off** (503) when `NODE_ENV=production` and `JWT_SECRET` isn't set.
+
+"Forgot your password?":
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as Browser
+    participant A as /api/admin
+    participant DB as PostgreSQL
+    participant M as Mail server (SMTP)
+
+    U->>A: POST /password/forgot {email}
+    A-->>U: 200 {ok} straight away, whether or not the email has an account
+    A->>DB: UPDATE admin_users SET reset hash, expiry (+60 min), sent_at<br/>WHERE email = … AND is_active AND no email in the last minute
+    alt a row was updated
+        A->>A: random 256-bit token, only its SHA-256 is stored
+        A->>M: email with SITE_URL/admin/reset-password#35;token=…
+    end
+    Note over U: the user opens the link, and the page takes the token<br/>out of the address bar (it comes after the #35;, so it is never sent to a server or logged)
+    U->>A: POST /password/reset {token, new password}
+    A->>DB: hash matches, not expired, user active? (else 400)
+    A->>DB: new password hash, session_version + 1, reset fields cleared
+    A->>M: "Your password was changed" to the account's address
+    A-->>U: 200 → log in with the new password
+```
+
+- **No account fishing:** the answer is the same, and comes at once, for every address; the email is sent afterwards, so its timing reveals nothing either.
+- **Links can't be redirected:** on servers the link always starts with `SITE_URL`, never with the request's `Host` header, which an attacker could forge to receive someone's link.
+- **Single use, short life:** 60 minutes; using it, asking for a new one, or changing the password any other way ends it. At most one email per minute per account.
+- **Without a mail server** (`SMTP_HOST` empty), development prints the email in the API log, and servers answer 503 "not set up". Tests (`NODE_ENV=test`) never send real email.
+
+Preview before saving:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as Editor (RowEditor + PreviewPane)
+    participant F as Frame: the real page with ?preview
+    participant A as /api/admin/preview
+    participant DB as PostgreSQL
+
+    E->>F: open /facilities?preview=1 in an iframe (same site only)
+    F->>E: postMessage "request /site", "request /pages/facilities"
+    E->>A: POST {path, table, id, values: the unsaved change}
+    A->>DB: BEGIN · skip history · UPDATE … (as a save would)
+    A->>DB: SELECT … (the same queries as the public API)
+    A->>DB: ROLLBACK (nothing is stored)
+    A-->>E: the JSON the page would get
+    E-->>F: postMessage response → the page draws it
+    Note over E,F: after each pause in typing: "refresh",<br/>and the frame asks again (scroll position kept)
+```
+
+### 6.9 API documentation (Swagger)
+
+`server/src/openapi.js` describes every endpoint, public and admin, in OpenAPI 3.1: parameters, request bodies, answers and examples.
+
+| Address | What |
+|---|---|
+| `/api/docs` | Swagger UI: read the documentation and **Try it out** in the browser |
+| `/api/openapi.json` | The same description as a file, for Postman, Insomnia or code generators |
+
+- To try the admin endpoints in Swagger UI: run `POST /admin/token`, copy `access_token`, then **Authorize** → `bearerAuth` → paste. (Or log in at `/admin` in the same browser and enter `1` for `adminHeader`.)
+- `API_DOCS_ENABLED=false` switches both addresses off (404).
+- `server/test/openapi.test.js` checks that the description is valid and that every documented endpoint exists, so the documentation can't quietly drift away from the code. Add new endpoints to `openapi.js` too.
+
 ---
 
 ## 7. The frontend (React + Tailwind)
@@ -612,9 +838,10 @@ sequenceDiagram
 flowchart TD
     main["main.jsx<br/>BrowserRouter"] --> App["App.jsx"]
     App --> EB["ErrorBoundary"]
-    EB --> SP["SiteProvider<br/>(loads /api/site once)"]
-    SP --> RT["Routes"]
-    RT --> L["Layout"]
+    EB --> RT["Routes"]
+    RT -- "/admin/*" --> ADM["AdminApp<br/>(separate bundle, § 7.7)"]
+    RT -- "everything else" --> SP["SiteProvider<br/>(loads /api/site once)"]
+    SP --> L["Layout"]
 
     L --> STT["ScrollToTop"]
     L --> HD["Header"]
@@ -639,6 +866,7 @@ flowchart TD
 
 | URL | What happens |
 |---|---|
+| `/admin`, `/admin/…` | The admin portal (§ 7.7). Its code is downloaded only now |
 | `/` | `HomePage` |
 | `/facilities` (any valid slug) | `ContentPage` → `GET /api/pages/facilities` |
 | `/facilities.html`, `/index.html` | 301 redirect from the server to `/facilities`, `/` (old links and Google results keep working); the React app does the same in development |
@@ -758,6 +986,46 @@ Defined in `tailwind.config.js` and `index.css`:
 | `.container-site` | max 1200 px, side padding | Page width |
 | `.eyebrow`, `.section-title`, `.content-heading` | | Heading styles |
 
+### 7.7 The admin portal (`/admin`)
+
+```mermaid
+flowchart TD
+    AA["AdminApp<br/>(lazy-loaded)"] --> PR["ToastProvider · ConfirmProvider"]
+    PR --> AP["AuthProvider<br/>GET /api/admin/me, then /tables"]
+    AP --> R{"route"}
+    R -- "/admin/login" --> LP["LoginPage"]
+    R -- "/admin/forgot-password" --> FP["ForgotPasswordPage"]
+    R -- "/admin/reset-password#35;token=…" --> RP["ResetPasswordPage"]
+    R -- "anything else" --> RL{"logged in?"}
+    RL -- no --> LP
+    RL -- yes --> AL["AdminLayout<br/>sidebar · top bar · phone menu"]
+    AL --> D["Dashboard"]
+    AL --> TPG["TablePage /admin/t/:table<br/>search, filters, list"]
+    TPG --> RE["RowEditor (side panel)<br/>one Field per column"]
+    TPG --> DND["drag and drop<br/>(one whole group shown)"]
+    RE --> PV["PreviewPane<br/>the real page, unsaved change applied"]
+    RE --> F["fields.jsx<br/>text · switch · drop-down · image · link …<br/>formatting toolbar"]
+    F --> ML["MediaLibrary (picker)"]
+    AL --> H["HistoryPage<br/>grouped by save, Undo"]
+    AL --> M["MediaPage → MediaLibrary"]
+    AL --> U["UsersPage (admins only)"]
+    AL --> AC["AccountPage"]
+```
+
+- **One screen for every table.** `TablePage` and `RowEditor` are generic: they draw the list and the form from `GET /api/admin/tables`. The sidebar groups the tables as Content, Navigation and Site.
+- **Navigation follows the data:** Pages → *Sections ›* → *Items ›*; Menus → *Dropdown links ›*. Filters live in the address (`/admin/t/page_sections?page_id=4`), so a filtered list can be bookmarked. A new row gets the current filter and the next *Order* number.
+- **Forms that know the block type.** A page section shows only the fields its type uses (§ 5.5) and says what its items hold; **Show more fields** reveals the rest.
+- **Hard to lose work:** closing a form with unsaved changes asks first; deleting asks first and says what else goes with it; the message after a delete has **Undo**; Escape closes only the top dialog; messages appear at the top so they never cover a Save button.
+- **Site settings** choose their input from the key: `…_enabled` is a switch, `logo_url` and `…image_url` an image picker, other `…_url` keys a link field.
+- **Sessions:** any 401 answer returns you to the login page, which then takes you back to where you were. The portal never sees its JWT: it lives in the HttpOnly cookie.
+- **Forgot / reset password:** the login page links to `/admin/forgot-password`. The emailed link opens `/admin/reset-password#token=…`; the page keeps the token in memory, removes it from the address bar, and after saving sends you to the login page with a confirmation.
+- **Uploads** report what happened to each photo, e.g. "resized from 4000×3000 to 2000×1500 (8.1 MB → 650 KB)".
+- **Drag and drop:** when the list shows one whole group (e.g. *Page* filter set, no search), each row gets a handle. Drag it with the mouse or a finger, or focus it and press Space, the arrow keys and Space again; screen readers are told what happens. The new order is saved at once, with **Undo** in the message. Otherwise the list says which filter to set.
+- **Preview:** the **Preview** button shows the real page with the unsaved change, beside the form on wide screens and over it on small ones. It follows your typing, can switch between desktop, tablet and phone widths and between pages, and says when a change can't be shown (for the same reasons it couldn't be saved). Links inside the preview keep the change applied.
+- **Formatting toolbar** on text the site shows formatted (`format` in the table description): **B**, *I*, link (a small box that only accepts site pages, `https://`, `mailto:` and `tel:`), and for full text blocks bulleted and numbered lists; Ctrl/⌘ + B, I, K. Pressing a button again removes it. What it writes is plain text (`**bold**`, `*italic*`, `[text](/page)`, `- item`), drawn by `RichText.jsx`, so DBeaver users can type it too.
+- **Media library:** each file shows how many places use it. **Rename** changes the links too; **Delete** is offered only for files nothing uses (otherwise it lists where the file is used); both have **Undo**. Admins also get **Make existing images web-sized**: a report of what would change, then one click to apply.
+- **Accessibility:** every field has a label (hints linked with `aria-describedby`), errors are announced (`role="alert"`), messages use an `aria-live` region, dialogs are `aria-modal`, and everything works with the keyboard.
+
 ---
 
 ## 8. End-to-end flows
@@ -798,19 +1066,24 @@ In development the browser only talks to Vite (`:5173`). Vite forwards `/api` an
 
 ```mermaid
 sequenceDiagram
-    participant O as Owner
+    participant O as Owner (admin portal)
+    participant AA as /api/admin
     participant DB as PostgreSQL
-    participant API as Express
+    participant API as /api (public)
     participant V as Visitor's browser
 
-    O->>DB: UPDATE contact_details SET value='080-25120199' WHERE label='Board No';
+    O->>AA: Contact details › Board No › Save "080-25120199"
+    AA->>DB: BEGIN · app_user = owner's email<br/>UPDATE contact_details … · COMMIT
     Note over DB: triggers update updated_at and<br/>record the change in change_history
+    AA-->>O: "Saved. It's live on the site now."
     V->>API: next page load → GET /api/site
     API->>DB: SELECT … (fresh read, no server cache)
     DB-->>API: new value
     API-->>V: JSON with new number (Cache-Control: no-store)
     Note over V: header bar, footer, Contact Us<br/>and CTA band all show the new number
 ```
+
+An edit made in DBeaver (`UPDATE contact_details SET value='080-25120199' WHERE label='Board No';`) follows the same path from the database onwards; its history entry shows the database login instead of a portal user.
 
 There is no server-side cache, and API responses are sent with `Cache-Control: no-store` by default, so edits are visible on the next page load. If you set `API_CACHE_SECONDS`, browsers may keep old content for up to that many seconds.
 
@@ -848,6 +1121,10 @@ flowchart TD
 
 - Stored on disk in `server/public/media/{images,pdf,video}` and served at `/media/...`.
 - **The database stores only the path** (e.g. `/media/images/logo.jpg`). Full `https://…` URLs also work in any image or link column.
+- **Uploads:** the admin portal's media library saves new files into the same folders, by type, and never overwrites an existing file. Photos are resized to fit `IMAGE_MAX_PX` (2000 px), turned upright and stripped of camera/GPS data on the way in (§ 6.8). On servers the folder must be writable by the website (user id 1000) and backed up, because uploaded files exist only there.
+- **Rename and delete** in the portal: links follow a rename; a delete is refused while something uses the file, and goes to `media/.trash` for 30 days.
+- **Existing images:** `npm run media:optimize` lists the images that are too large or would shrink a lot (at least 30 % and 100 KB); `npm run media:optimize -- --apply` changes them, keeping the originals in `media/.originals`. Names don't change, so no link breaks. The same is in the portal for admins. Small logos are left alone so they stay sharp.
+- **`MEDIA_DIR`** moves the whole folder elsewhere (the browser tests use a throwaway one).
 - They are not in git or the code zip because they are large (about 120 MB). `scripts/fetch-media.sh` downloads them from the original site, and on macOS (with `sips`) or with ImageMagick it shrinks the gallery photos to 1600 px.
 - The video was converted from a 71 MB GIF to `video/tv-documentary.mp4` (8 MB, 320×240, no sound, as in the original) with a cover image `tv-documentary-poster.jpg`. These two files are not on the original site, so they are shipped separately.
 
@@ -858,6 +1135,7 @@ flowchart LR
     D["tv-documentary.gif"] -- "ffmpeg (done once)" --> E["tv-documentary.mp4 + poster.jpg"]
     E --> B
     B -- "express.static /media" --> F["Browser"]
+    G["Admin portal<br/>Media library"] -- "POST /api/admin/media<br/>(type + content checks,<br/>photos resized)" --> B
 ```
 
 ---
@@ -879,6 +1157,15 @@ flowchart LR
 | `API_CACHE_SECONDS` | `0` | Browser cache time for API responses |
 | `RATE_LIMIT_PER_MINUTE` | `300` | API requests per minute per IP (`0` = off) |
 | `TRUST_PROXY` | `0` | Number of reverse proxies in front of the app |
+| `JWT_SECRET` | empty | Signs the admin login tokens (JWT, HS256; 32+ characters). Required when `NODE_ENV=production`, otherwise the portal is off (503). In development a secret is derived from `DATABASE_URL` |
+| `ADMIN_DATABASE_URL` | empty | Database login of the admin API; empty = `DATABASE_URL`. `hatsoff_admin` on servers |
+| `MAX_UPLOAD_MB` | `25` | Largest file the media library accepts |
+| `IMAGE_MAX_PX` | `2000` | Uploaded photos are scaled down to fit this many pixels; `0` keeps them as uploaded |
+| `MEDIA_DIR` | empty | The media folder (served at `/media`); empty = `server/public/media` |
+| `LOGIN_LIMIT_PER_15_MIN` | `10` | Login attempts per 15 minutes per IP address (portal and `POST /api/admin/token`) |
+| `API_DOCS_ENABLED` | `true` | Serve `/api/docs` and `/api/openapi.json` |
+| `SMTP_HOST`, `SMTP_PORT` (`587`), `SMTP_SECURE` (`false`), `SMTP_USER`, `SMTP_PASS` | empty | Mail server for password-reset emails. Empty host: emails are printed in the log (development) or the feature is off (servers) |
+| `MAIL_FROM` | `SMTP_USER` | Sender of those emails |
 
 If a variable is wrong, the server refuses to start and prints exactly which one.
 
@@ -908,7 +1195,11 @@ If a variable is wrong, the server refuses to start and prints exactly which one
 | Routes | `asyncHandler` forwards rejected promises to the error middleware |
 | Input | `validate({ params })` → 400 with a `details[]` list of field errors |
 | Not found | `HttpError(404)` for missing pages; `notFoundApi` for unknown API paths |
-| Wrong method | 405 with an `Allow: GET, HEAD` header |
+| Wrong method | 405 with an `Allow: GET, HEAD` header (public API) |
+| Admin input | 400 with one message per field in `details[]`; database rule violations get plain-language messages (`FRIENDLY` in `errors.js`) |
+| Admin access | 401 without a valid token (a Bearer request also gets `WWW-Authenticate: Bearer error="invalid_token"`); 403 without the `X-Hatsoff-Admin` header (cookie requests), or for an editor on an admins-only action |
+| Password reset | 400 for an invalid, used or expired link; 503 when email isn't set up on the server |
+| Undo refused | 409 with the reason from the database ("… was changed after it. Undo the later changes first.") |
 | Database | Connection, authentication, timeout or too-many-connections errors → 503; other errors → 500 with a generic message (full error logged on the server, never sent to the browser). Connections time out after 5 s and queries after 10 s, so a stuck database never hangs requests. |
 | Too many requests | 429 JSON with standard `RateLimit` headers |
 | Response shape | Always `{ "error": { "status", "message", "details"? } }` |
@@ -921,11 +1212,22 @@ If a variable is wrong, the server refuses to start and prints exactly which one
 | SQL injection | Every query uses parameters (`$1`); URL input is validated with zod first |
 | XSS | React escapes all text; `RichText` never injects HTML; server-side head tags are HTML-escaped; link targets from the DB are filtered (`safeHref` allows only site paths, `#`, `https?:`, `mailto:`, `tel:`), and map embeds must be `https:` |
 | Headers | helmet: strict Content-Security-Policy (scripts only from the site itself, frames only Google Maps), HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options`, `Referrer-Policy: strict-origin-when-cross-origin` |
-| Abuse | Read-only API (405 for writes), rate limit per IP, request timeouts on the database |
+| Abuse | The public API is read-only (405 for writes); only `/api/admin`, behind a login, changes content; rate limit per IP; request timeouts on the database |
 | Third parties | None at runtime except the Google Maps embed on Route Map (fonts are self-hosted) |
-| Least privilege | `db/roles.sql` creates a read-only DB user for the app; the Docker image runs as the non-root `node` user |
+| Least privilege | `db/roles.sql` creates a read-only database login for the website and a content-only one for the admin portal (no structure changes, can't alter the history or delete users); the Docker image runs as the non-root `node` user |
+| Admin passwords | scrypt with a random salt each; at least 12 characters; the same answer and timing for an unknown email and a wrong password; 10 login attempts per 15 minutes per IP |
+| Admin sessions | A JWT (HS256 only; issuer, audience and expiry checked) in a cookie that is `HttpOnly`, `SameSite=Strict`, `Secure` in production and sent only to `/api/admin`; valid 12 hours. Its `sv` claim is checked against the database on every request, so logging out, deactivating someone or changing a password ends every token at once |
+| API tokens | The same JWT from `POST /api/admin/token`, sent as `Authorization: Bearer`; shares the login rate limit; nothing about the user except the id is inside |
+| Password reset | Random 256-bit tokens, only their SHA-256 stored; 60 minutes, single use, one email a minute; the same answer for unknown addresses, with the email sent afterwards; links built only from `SITE_URL` (no Host-header poisoning); token after `#` (never in server logs) and removed from the address bar; the owner is told when it was used; the user is logged out everywhere |
+| Cross-site requests | Every `/api/admin` request must carry the `X-Hatsoff-Admin` header, which another website's form or image can't send (on top of `SameSite=Strict`) |
+| Roles | `editor`: content, media and history; `admin`: also users. The last active admin can't be removed |
+| Uploads | Allowed types only, content must match the type, no SVG or HTML, cleaned names, no overwriting, size limit; photos lose their camera/GPS data |
+| Media files | Rename/delete/restore accept only paths inside the media folders (no `..`, no dot-folders); deleted files and kept originals sit in `.trash` / `.originals`, which `/media` never serves (`dotfiles: 'ignore'`) |
+| Formatted text | `RichText.jsx` never inserts HTML: `**`, `*`, links and lists become React elements, and link targets pass `safeHref` (site paths, `https://`, `mailto:`, `tel:` only) |
+| Preview | The change is applied in a transaction that is always rolled back. The page frame and the portal talk only through `postMessage` with the site's own origin, checked on both sides; the site may frame only itself (`frame-src` and `frame-ancestors` `'self'`) |
+| Admin pages | `noindex` (meta tag and `X-Robots-Tag`), `Cache-Control: no-store`, a bundle visitors never download |
 | Accidents | `db:setup` / `db:seed` refuse to run in production without `--force` |
-| Secrets | Only in `server/.env` (git-ignored, excluded from Docker builds) |
+| Secrets | Only in `server/.env` (git-ignored, excluded from Docker builds): database passwords, `JWT_SECRET` and `SMTP_PASS` |
 
 ---
 
@@ -955,12 +1257,14 @@ flowchart LR
     BM -- "deploy" --> PW
     C -- "staging.hatsoff-training.com<br/>(password)" --> SW
     C -- "www.hatsoff-training.com" --> PW
-    ED["Editors (DBeaver via SSH)"] -- "real content edits<br/>→ change_history" --> PD
+    ED["Editors"] -- "admin portal<br/>www…/admin" --> PW
+    ED -- "DBeaver via SSH<br/>(optional)" --> PD
     PD -. "content copy before testing a release" .-> SD
 ```
 
 - **Code** moves one way: laptop → `staging` branch → staging server → `main` branch → production. Each deploy builds the image, runs `db:migrate` as the owner, then restarts the website container (README § 6f).
-- **Content** is edited on production only. Staging gets a copy of production's content when needed (README § 6g), so releases are tested against real content.
+- **Content** is edited on production only, in the admin portal (or DBeaver). Staging gets a copy of production's content and media when needed (README § 6g), so releases are tested against real content.
+- **Admin-portal users** belong to one environment: each database has its own `admin_users`, and each server its own `JWT_SECRET`, so a staging login (or token) never works on production.
 - **Isolation:** each environment has its own Docker network, database, volume, media folder and passwords. The staging website can't reach the production database.
 - **Search engines:** `SITE_ENV=staging` hides staging (robots.txt, `X-Robots-Tag`, meta tag), and Caddy puts it behind a password.
 
@@ -987,12 +1291,18 @@ flowchart TB
 | Code changes | Picked up automatically | Deploy from `staging` | Deploy from `main` |
 | Page `<head>` | Generic until React sets it | Real tags + noindex | Real title/description/Open Graph, 404 status for unknown pages |
 | Database login of the website | owner (local) | `hatsoff_web` (read-only) | `hatsoff_web` (read-only) |
+| Database login of the admin portal | owner (local) | `hatsoff_admin` | `hatsoff_admin` |
+| `JWT_SECRET` | not needed | its own | its own |
+| Password-reset emails | printed in the API terminal | sent (its own SMTP settings), links to staging | sent, links to `www…` |
+| Admin portal | http://localhost:5173/admin | `https://staging…/admin` | `https://www…/admin` |
 
 ---
 
 ## 13. Testing
 
-`npm test` runs 29 integration tests, one file at a time, against the database in `DATABASE_URL`, which must be seeded first. They leave the content exactly as they found it.
+`npm test` runs both kinds of tests: first the server tests (`npm run test:server`), then the browser tests (`npm run test:e2e`, § 13.1).
+
+The server tests are 73 integration tests, run one file at a time against the database in `DATABASE_URL`, which must be migrated and seeded first (`npm run db:setup`). They run with `NODE_ENV=test` (`test/setup.js`), so no email is really sent: it goes to an in-memory outbox the tests read. They leave the content as they found it: test users are removed, and uploads go to a temporary folder. Test 8 also needs the media files (README § 4).
 
 **`server/test/api.test.js`: the JSON API**
 1. `/api/health` reports the database as ok.
@@ -1026,12 +1336,84 @@ flowchart TB
 23. Security headers are present.
 24. API responses carry rate-limit headers.
 25. `run-sql.js` refuses to run the seed when `NODE_ENV=production` without `--force`.
+26. Admin pages are served with `noindex` (meta tag and `X-Robots-Tag`) and `Cache-Control: no-store`.
 
 **`server/test/staging.test.js`: `SITE_ENV=staging`**
-26. `robots.txt` blocks everything.
-27. Every response carries `X-Robots-Tag: noindex, nofollow`.
-28. Pages carry a noindex meta tag.
-29. `/api/site` reports `environment: staging` (the website shows the badge).
+27. `robots.txt` blocks everything.
+28. Every response carries `X-Robots-Tag: noindex, nofollow`.
+29. Pages carry a noindex meta tag.
+30. `/api/site` reports `environment: staging` (the website shows the badge).
+
+**`server/test/admin.test.js`: the admin API**
+31. Changes need the `X-Hatsoff-Admin` header (403 without it).
+32. A wrong password and an unknown email get the same answer.
+33. Logging in sets an `HttpOnly`, `SameSite=Strict` cookie limited to `/api/admin`, holding a standard JWT (HS256, 12 hours, only `sub`, `sv`, `iat`, `exp`, `iss`, `aud`); no password hash is ever returned.
+34. `POST /token` gives a Bearer JWT that works without the cookie or the header; roles still apply.
+35. Tampered, `alg: none`, wrongly signed, expired and malformed tokens are refused (401 with `WWW-Authenticate: Bearer`).
+36. Logging out with a Bearer token ends it and the user's other tokens.
+37. A `Basic` login added by a proxy (staging) neither replaces the cookie nor skips the header check.
+38. Forgot password: the same answer for unknown addresses; the email holds a one-time link; only a SHA-256 hash is stored, valid 60 minutes.
+39. The link sets a new password once, logs out everywhere, and the owner gets a "password changed" email.
+40. At most one email a minute; expired links, deactivated users and later password changes (by an admin) end a link.
+41. Asking for reset links is rate-limited (5 per 15 minutes per IP).
+42. After 10 attempts in 15 minutes, logging in is paused (429).
+43. Without a valid session (none, or a forged cookie) everything else is refused (401).
+44. `/me` returns the user; admin answers are never cached.
+45. Logging out ends the session on the server: a copy of the cookie stops working.
+46. `/tables` lists the 8 editable tables (not `admin_users` or `change_history`) with kinds of field, required fields and choices.
+47. An edit is live on the public API at once, recorded with the user's email, and undone from the history.
+48. Wrong input gets one message per field, without raw database names; unknown tables and rows give 404.
+49. Site settings are addressed by their key.
+50. A change without the header is refused even with a valid session.
+51. Create a row, delete it, and undo the delete by its save (`txid`).
+52. The dashboard summary counts rows and lists recent changes.
+53. Uploads: a real image is stored, the same name again gets `-2`; a fake PNG, an SVG and an `.exe` are refused; a name can't climb out of the media folder.
+54. Photos are made web-sized: a 3000×2400 photo stored sideways with camera data becomes an upright 1600×2000 JPEG without it.
+55. Small photos, GIFs and PDFs are stored exactly as uploaded.
+56. Editors can't manage users.
+57. Admins add users; short passwords and duplicate emails are refused.
+58. Admins can't deactivate themselves or drop their own admin role.
+59. Deactivating someone, or changing their role, ends their open sessions.
+60. Changing your password needs the current one and logs out your other devices.
+61. An admin can set a new password for someone else.
+62. The public API stays read-only.
+
+**`server/test/openapi.test.js`: the API documentation**
+**`server/test/content-tools.test.js`: reordering, preview, media**
+63. Reordering a whole group is one save, visible on the website, and undone in one step.
+64. Reordering refuses mixed groups, incomplete groups, repeated rows, tables without an order, and requests without the header.
+65. Preview returns the page with an unsaved change, and stores and records nothing.
+66. Preview of a new page and of a site setting; input that wouldn't save gets the same message; paths outside the public API are refused; it needs a login.
+67. A used file shows where it is used and can't be deleted; renaming it (name cleaned, extension kept) moves its links in one save noted in the history; renaming back restores the exact old name.
+68. Renaming onto an existing name, or with paths leaving the media folders, is refused.
+69. Deleting an unused file moves it to the trash, which is never served; restoring works once.
+70. Admins (not editors) make existing images web-sized: a report changes nothing, apply resizes and keeps the original (never served), and a second report finds nothing left.
+
+**`server/test/openapi.test.js`: the API documentation**
+71. The OpenAPI document is valid OpenAPI 3.1.
+72. `/api/openapi.json` and the Swagger UI at `/api/docs` are served.
+73. Every documented endpoint exists on the server (checked without changing anything).
+
+### 13.1 Browser tests (`client/e2e`)
+
+`npm run test:e2e` builds the site and runs 25 tests in a real browser (Chromium; desktop size, and one on a phone size). The first time, install the browser with `npm run test:setup`.
+
+They never touch your content or media. `e2e/global-setup.js` asks `server/test/e2e-env.js` for a throwaway database named after yours plus `_e2e` (structure, migrations, the original content, three test users) and a temporary media folder with a few test images. It then starts the server for them on port 4400 (`E2E_PORT`), and removes it all afterwards. Creating that database needs the `CREATEDB` right (the Docker database user has it; otherwise `ALTER ROLE hatsoff CREATEDB`, or set `E2E_DATABASE_URL` to an empty database the tests may use). Without a mail server, password-reset emails go to the test server's log, where the test reads the link. Screenshots of any failure and an HTML report are written to `client/test-results/e2e/`.
+
+| File | Checks |
+|---|---|
+| `login.setup.js` | Logs the test admin in once; the other tests start from that login (Playwright counts it as one of the 25) |
+| `public.spec.js` | Pages load without errors; visitors never download the admin portal; formatted text (bold, italic, links, lists) shows, unsafe links don't |
+| `auth.spec.js` | Login redirect and return, wrong password, cookie (HttpOnly, SameSite=Strict, a JWT), logout ends the session |
+| `editing.spec.js` | A saved setting shows on the site and is undone from the history; image picker; unsaved-changes question; delete with items + Undo; field messages; a section edit and its **View** link |
+| `ordering.spec.js` | Drag and drop with the mouse and with the keyboard changes the order on the site; Undo; the hint when the list mixes pages |
+| `preview.spec.js` | The preview shows an unsaved change and follows typing; phone width; input that can't be saved is explained; nothing is saved |
+| `formatting.spec.js` | Toolbar buttons and shortcuts (and pressing again to remove), link check, lists; the preview shows the result; one-paragraph blocks get no list buttons |
+| `media.spec.js` | Uploads (real, fake, SVG, a 4000×3000 photo resized), delete refused while used, rename moves the link + Undo, delete and restore, making existing images web-sized |
+| `users.spec.js` | Adding an editor, what editors can't do, deactivating ends access at once, reactivating; password-change checks |
+| `password-reset.spec.js` | "Forgot your password?" by email: link, new password, old one refused, link works once |
+| `phone.spec.js` | Phone menu, no sideways scrolling, the preview over the editor with "Back to editing" |
+| `swagger.spec.js` | Swagger UI gets a token and calls an admin endpoint with it |
 
 **Quality checks done before release** (Lighthouse, production build):
 
@@ -1043,13 +1425,29 @@ flowchart TB
 
 All 20 pages were also loaded in a real browser with no console errors and no broken images.
 
+The admin portal is covered by the browser tests above. Sending through a real SMTP server (with a login) was checked separately, including that links use `SITE_URL` when a request forges its `Host` header.
+
 ---
 
 ## 14. How to make common changes
 
-### Content (database, no code)
+### Content (no code)
 
-Connect with any PostgreSQL client (TablePlus, pgAdmin, DBeaver), or:
+**In the admin portal** (`/admin`, README § 5a):
+
+| To… | Go to |
+|---|---|
+| Change a phone number | **Contact details** → the row → **Value** → **Save changes** |
+| Change the home headline | **Pages** → *home* → **Sections ›** → the *hero* block → **Heading** |
+| Add a bullet to Flying Training | **Pages** → *flying-training* → **Sections ›** → the *list* block → **Items ›** → **Add new** |
+| Hide something without deleting it | Its row → switch off **Visible on the site** |
+| Add a page and put it in the menu | **Pages** → **Add new** (slug `careers`) → **Sections ›** → **Add new** (block type *text*); then **Menus & links** → **Add new** (menu `top`, link `/careers`) |
+| Use a new photo | **Media library** → **Upload**, then **Choose…** in the image field |
+| Undo a mistake | **Change history** → **Undo** (or **Undo all** for a whole save) |
+| Forgot your password | **Forgot your password?** on the login page → email → link |
+| Let someone else edit | **Users** → **Add user** (admins only) |
+
+**Or directly in the database.** Connect with any PostgreSQL client (TablePlus, pgAdmin, DBeaver), or:
 
 ```bash
 docker compose exec db psql -U hatsoff
@@ -1101,7 +1499,17 @@ docker compose exec db pg_dump -U hatsoff --data-only hatsoff > content-backup.s
 | Change the header or footer layout | `client/src/components/layout/Header.jsx`, `Footer.jsx` |
 | Change how a section type looks | `client/src/components/sections/<Type>Section.jsx` |
 | **Add a new section type** | 1. Add the name to the CHECK list in `db/schema.sql`. 2. Create `XyzSection.jsx`. 3. Register it in `SectionRenderer.jsx` (and in `FULL_WIDTH_TYPES` if it is a full-width band). 4. Insert rows using it. 5. Document it in this guide. |
-| Add an API endpoint | Query in `services/content.js` → route in `routes/api.js` (wrap in `asyncHandler`, validate input) → test in `server/test/api.test.js` |
+| Add an API endpoint | Query in `services/content.js` → route in `routes/api.js` (wrap in `asyncHandler`, validate input) → test in `server/test/api.test.js` → describe it in `server/src/openapi.js` (shown at `/api/docs`) |
+| Change a label or help text in the admin portal | `server/src/admin/tables.js` (`LABELS`, `HELP`, and `TABLES` for table names and descriptions) |
+| Show a new column in the admin portal | Nothing: after its migration it appears in the form automatically. Give it a label and help text in `tables.js` |
+| Make another table editable in the portal | Add it to `TABLES` in `server/src/admin/tables.js`; in its migration, grant `hatsoff_admin` access (update `apply_grants()`) |
+| Change the password-reset emails | `server/src/admin/passwordReset.js` (`resetEmail`, `changedEmail`) |
+| Change how uploaded photos are resized | `IMAGE_MAX_PX` in `server/.env`; quality settings in `server/src/admin/images.js` |
+| Change how long a login lasts | `SESSION_HOURS` in `server/src/admin/session.js` |
+| Let rows of another table be reordered by dragging | Give it a `sort_order` column (migration) and, if its rows form groups, `orderGroup` in `TABLES` (`server/src/admin/tables.js`) |
+| Offer the formatting toolbar on another text field | Add it to `FORMATS` in `server/src/admin/tables.js` and show it with `RichText`/`RichInline` in its component |
+| Add a browser test | A new `client/e2e/<area>.spec.js`; helpers in `client/e2e/helpers.js`. Run one file: `npx --prefix client playwright test <area>` |
+| Change how the admin portal looks | `client/src/admin/` (`ui.jsx` for buttons and dialogs, `AdminLayout.jsx` for the frame) |
 | Add a column or table | New file in `db/migrations/` (rules in its README), `npm run db:migrate`, select it in `services/content.js`, use it in the component. Deploy to staging, then production. **Don't** edit `schema.sql` for a live database. |
 | Add a content table | As above, and in the same migration add its `updated_at` and history triggers and update `apply_grants()` |
 
@@ -1116,13 +1524,18 @@ docker compose exec db pg_dump -U hatsoff --data-only hatsoff > content-backup.s
 - **Fixed:** Board of Directors column headers (they were swapped), broken sitemap links (`.aspx`, `.htm`, an unrelated external site).
 - **Removed:** "Best viewed at 1024 × 768", the SiteLock badge, and the old site's empty `bid/index.php` link.
 - **Limitations:**
-  - There is no admin UI or login, by design. Content is edited in the database; every edit is recorded in `change_history` and can be undone.
+  - The preview shows one unsaved change (the row being edited) at a time; changes saved earlier are of course included.
+  - Formatting is limited to what the site's design uses: bold, italic, links, lists and paragraphs (no colours, sizes or tables inside text).
+  - Logging out logs you out on every device, because logins are signed tokens (JWT) rather than stored sessions.
+  - "Forgot your password?" needs a mail server on staging and production (`SMTP_HOST`); without one, an admin sets new passwords.
+  - Deleted media files stay in `media/.trash` for 30 days, and kept originals in `media/.originals` until you delete that folder: both take disk space and are part of backups.
+  - A rename changes links inside the site's content, not links elsewhere (other websites, old emails) to the old address.
   - The change history doesn't cover structure changes, the seed, `TRUNCATE` or media files; keep daily backups for those.
   - Old inner-page header photos are only 730 px wide, so they appear behind a dark overlay to hide the low resolution. Larger photos can be swapped in through `pages.banner_image_url`.
   - The video is low resolution (320×240) because the source was.
-  - Images are not resized automatically. Upload web-sized files (about 1600 px or less).
+  - GIFs and animated images are never resized. Files put into the media folder by hand or by `fetch-media.sh` are resized only when someone runs "Make existing images web-sized" (or `npm run media:optimize -- --apply`).
   - The page *content* is drawn in the browser. Titles, descriptions and preview images are in the server's HTML, and Google runs JavaScript so it indexes the content, but crawlers that don't run JavaScript only see the head tags.
-  - There is no frontend test suite (the server, API and SEO behaviour are covered). The UI was checked manually and with automated browser runs.
+  - The browser tests need a database user that may create databases (or `E2E_DATABASE_URL`) and a one-time browser download (`npm run test:setup`).
   - There is no CI pipeline in the repository. Run `npm test` and `npm run build` before deploying (and always deploy to staging first).
 
 ---
@@ -1138,7 +1551,20 @@ docker compose exec db pg_dump -U hatsoff --data-only hatsoff > content-backup.s
 | **Proxy (Vite)** | In development, Vite forwards `/api` and `/media` to Express so the browser sees one origin |
 | **SPA** | Single-page application: one HTML page; React swaps content as you navigate |
 | **Outlet context** | React Router's way to pass data from `Layout` to the current page |
-| **Portal** | Rendering a component somewhere else in the DOM (used for the mobile menu) |
+| **Portal (React)** | Rendering a component somewhere else in the DOM (used for the mobile menu and dialogs) |
+| **Admin portal** | The editing area of the website at `/admin` |
+| **Editor / admin (roles)** | Admin-portal users: editors change content; admins can also manage users |
+| **Session cookie** | `hatsoff_admin`: holds your JWT, sent only to `/api/admin`, unreadable by page scripts |
+| **JWT (JSON Web Token)** | A small signed text (`header.payload.signature`) saying who you are and until when; the server can check it without storing it |
+| **Bearer token** | A JWT sent in the `Authorization: Bearer …` header, as API tools do |
+| **SMTP** | The standard way programs send email through a mail server |
+| **Preview mode** | The site inside the admin portal's preview frame (`?preview`): its content comes from the portal, with the unsaved change applied |
+| **Order group** | Rows that share one order, e.g. the sections of one page (`orderGroup`) |
+| **Trash / originals** | `media/.trash` (deleted files, 30 days) and `media/.originals` (images before they were made web-sized); never served |
+| **Playwright** | The tool that runs the browser tests (`client/e2e`) |
+| **Throwaway test database** | `<your database>_e2e`, created and removed by each browser-test run |
+| **`X-Hatsoff-Admin` header** | Sent by the admin portal with every request. Other websites can't send it, which blocks cross-site attacks |
+| **OpenAPI / Swagger** | A standard description of an API (`/api/openapi.json`) and the page that displays it (`/api/docs`) |
 | **Migration** | A numbered SQL file in `db/migrations` that changes the structure of a live database |
 | **txid** | Transaction id: the same for every change saved together; used by `undo_transaction` |
 | **Staging** | A private copy of the site where changes are checked before they go live |

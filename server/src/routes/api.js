@@ -4,7 +4,6 @@ import { asyncHandler, HttpError } from '../middleware/errors.js';
 import { validate } from '../middleware/validate.js';
 import * as content from '../services/content.js';
 import { pool } from '../db/pool.js';
-import { config } from '../config.js';
 
 export const api = Router();
 
@@ -29,13 +28,7 @@ api.get(
 api.get(
   '/site',
   asyncHandler(async (req, res) => {
-    const [settings, navigation, contact, news] = await Promise.all([
-      content.getSettings(),
-      content.getNavigation(),
-      content.getContactDetails(),
-      content.getNews(),
-    ]);
-    res.json({ settings, navigation, contact, news, environment: config.SITE_ENV });
+    res.json(await content.getSite());
   })
 );
 
@@ -48,9 +41,9 @@ api.get('/news', asyncHandler(async (req, res) => res.json(await content.getNews
 api.get(
   '/home',
   asyncHandler(async (req, res) => {
-    const [page, highlights] = await Promise.all([content.getPage('home'), content.getHighlights()]);
-    if (!page) throw new HttpError(404, 'Home page is not configured (pages.slug = home)');
-    res.json({ ...page, highlights });
+    const home = await content.getHome();
+    if (!home) throw new HttpError(404, 'Home page is not configured (pages.slug = home)');
+    res.json(home);
   })
 );
 

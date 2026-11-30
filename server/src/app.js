@@ -11,12 +11,16 @@ import { config } from './config.js';
 import { api } from './routes/api.js';
 import { errorHandler, notFoundApi } from './middleware/errors.js';
 import { createPageHandler, robotsHandler, sitemapHandler } from './seo.js';
+import { createAdminRouter } from './admin/routes.js';
+import swaggerUi from 'swagger-ui-express';
+import { openapi } from './openapi.js';
+import { MEDIA_DIR } from './paths.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const mediaDir = path.resolve(here, '../public/media');
+const defaultMediaDir = MEDIA_DIR;
 const defaultClientDist = path.resolve(here, '../../client/dist');
 
-export function createApp({ clientDist = defaultClientDist } = {}) {
+export function createApp({ clientDist = defaultClientDist, mediaDir = defaultMediaDir } = {}) {
   const app = express();
   app.disable('x-powered-by');
   if (config.TRUST_PROXY) app.set('trust proxy', config.TRUST_PROXY);
@@ -28,7 +32,8 @@ export function createApp({ clientDist = defaultClientDist } = {}) {
           ...helmet.contentSecurityPolicy.getDefaultDirectives(),
           'img-src': ["'self'", 'data:', 'https:'],
           'media-src': ["'self'", 'https:'],
-          'frame-src': ['https://www.google.com', 'https://maps.google.com'],
+          // Google Maps embeds, and the site itself (the admin portal's preview of a page).
+          'frame-src': ["'self'", 'https://www.google.com', 'https://maps.google.com'],
           'style-src': ["'self'", "'unsafe-inline'"],
           'font-src': ["'self'", 'data:'],
         },
@@ -58,11 +63,17 @@ export function createApp({ clientDist = defaultClientDist } = {}) {
         standardHeaders: 'draft-7',
         legacyHeaders: false,
         message: { error: { status: 429, message: 'Too many requests, please slow down.' } },
+        // The admin preview reloads while someone types; it needs a login anyway.
+        skip: (req) => req.path === '/admin/preview',
       })
     );
   }
   if (config.CORS_ORIGINS.length) app.use('/api', cors({ origin: config.CORS_ORIGINS }));
-  // Read-only API: only GET/HEAD are meaningful.
+
+  // Admin portal API (login, editing, uploads). Has its own 404 handling.
+  app.use('/api/admin', createAdminRouter({ mediaDir }));
+
+  // Everything else under /api is read-only content: only GET/HEAD are meaningful.
   app.use('/api', (req, res, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
       return res.status(405).set('Allow', 'GET, HEAD').json({ error: { status: 405, message: 'Method not allowed' } });
@@ -70,11 +81,26 @@ export function createApp({ clientDist = defaultClientDist } = {}) {
     res.set('Cache-Control', config.API_CACHE_SECONDS ? `public, max-age=${config.API_CACHE_SECONDS}` : 'no-store');
     next();
   });
+  // API documentation: Swagger UI at /api/docs, the OpenAPI file at /api/openapi.json.
+  if (config.API_DOCS_ENABLED) {
+    app.get('/api/openapi.json', (req, res) => res.json(openapi));
+    app.use(
+      '/api/docs',
+      swaggerUi.serve,
+      swaggerUi.setup(openapi, {
+        customSiteTitle: 'HATSOFF API documentation',
+        swaggerOptions: { persistAuthorization: true, docExpansion: 'none', tagsSorter: 'alpha' },
+      })
+    );
+  }
+
   app.use('/api', api);
   app.use('/api', notFoundApi);
 
   // ---- Files referenced by database rows (/media/images/logo.jpg …) -------------------------
-  app.use('/media', express.static(mediaDir, { maxAge: '7d', fallthrough: false }));
+  // dotfiles 'ignore' also hides everything inside dot-folders: media/.trash (deleted files)
+  // and media/.originals (images before they were made web-sized) are never served.
+  app.use('/media', express.static(mediaDir, { maxAge: '7d', fallthrough: false, dotfiles: 'ignore' }));
 
   // ---- Search engines -----------------------------------------------------------------------
   app.get('/robots.txt', robotsHandler);

@@ -14,9 +14,13 @@
     "db:schema": "node src/db/run-sql.js ../db/schema.sql",
     "db:seed": "node src/db/run-sql.js ../db/seed.sql",
     "db:setup": "npm run db:schema && npm run db:migrate && npm run db:seed",
-    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "test": "node --import ./test/setup.js --test --test-concurrency=1 test/*.test.js",
     "db:setup:force": "node src/db/run-sql.js ../db/schema.sql --force && node src/db/migrate.js && node src/db/run-sql.js ../db/seed.sql --force",
-    "db:migrate": "node src/db/migrate.js"
+    "db:migrate": "node src/db/migrate.js",
+    "admin:create": "node src/admin/cli.js create",
+    "admin:password": "node src/admin/cli.js password",
+    "admin:list": "node src/admin/cli.js list",
+    "media:optimize": "node src/admin/media-cli.js optimize"
   },
   "dependencies": {
     "compression": "^1.8.2",
@@ -25,11 +29,17 @@
     "express": "^4.22.3",
     "express-rate-limit": "^7.5.1",
     "helmet": "^8.3.0",
+    "jose": "^6.2.18",
     "morgan": "^1.12.1",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.1",
     "pg": "^8.23.1",
+    "sharp": "^0.35.6",
+    "swagger-ui-express": "^5.0.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@apidevtools/swagger-parser": "^12.1.0",
     "supertest": "^7.3.2"
   }
 }
