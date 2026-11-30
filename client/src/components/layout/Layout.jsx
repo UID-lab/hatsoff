@@ -4,6 +4,8 @@ import Header from './Header.jsx';
 import Footer from './Footer.jsx';
 import ExtrasBand from './ExtrasBand.jsx';
 import ScrollToTop from './ScrollToTop.jsx';
+import ChatLauncher from '../chat/ChatLauncher.jsx';
+import { inPreview } from '../../lib/preview.js';
 
 export default function Layout() {
   const { data, error } = useSite();
@@ -28,6 +30,8 @@ export default function Layout() {
       </main>
       <ExtrasBand settings={settings} news={data?.news} />
       <Footer settings={settings} navigation={navigation} contact={contact} />
+      {/* The chat assistant (not in the admin portal's preview of a page). */}
+      {settings.chat_enabled === 'true' && !inPreview && <ChatLauncher settings={settings} />}
       {data?.environment === 'staging' && (
         <div
           role="status"

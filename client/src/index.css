@@ -56,3 +56,58 @@
     @apply rounded-2xl border border-slate-200/80 bg-white shadow-card;
   }
 }
+
+/* ---- Chat assistant: the helicopter (components/chat) -------------------------------- */
+/* The main rotor seen from the side "spins" by narrowing and widening; the tail rotor turns. */
+.heli-rotor {
+  transform-box: view-box;
+  transform-origin: 34px 12.75px;
+}
+.heli-tail {
+  transform-box: view-box;
+  transform-origin: 6.5px 26px;
+}
+.heli-spin .heli-rotor,
+.heli-launcher:hover .heli-rotor,
+.heli-launcher:focus-visible .heli-rotor {
+  animation: heli-rotor 0.42s linear infinite;
+}
+.heli-spin .heli-tail,
+.heli-launcher:hover .heli-tail,
+.heli-launcher:focus-visible .heli-tail {
+  animation: heli-tail 0.3s linear infinite;
+}
+.heli-launcher:hover .heli-body,
+.heli-launcher:focus-visible .heli-body {
+  animation: heli-hover 1.6s ease-in-out infinite;
+}
+.chat-in {
+  animation: chat-in 0.22s ease-out both;
+}
+.chat-dot {
+  animation: chat-dot 1.2s ease-in-out infinite;
+}
+@keyframes heli-rotor {
+  0%, 100% { transform: scaleX(1); }
+  50% { transform: scaleX(0.12); }
+}
+@keyframes heli-tail {
+  to { transform: rotate(360deg); }
+}
+@keyframes heli-hover {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+@keyframes chat-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes chat-dot {
+  0%, 60%, 100% { opacity: 0.3; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .heli-rotor, .heli-tail, .heli-body, .chat-in, .chat-dot {
+    animation: none !important;
+  }
+}

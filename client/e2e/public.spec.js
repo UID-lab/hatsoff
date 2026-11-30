@@ -21,6 +21,25 @@ test('home and inner pages load without errors, and visitors never download the 
   expect(errors).toEqual([]);
 });
 
+test('the Testimonials and Policies menus open over the main menu, and the privacy policy opens from Policies', async ({ page }) => {
+  await page.goto('/');
+  const quick = page.getByRole('navigation', { name: 'Quick links' });
+  // A trial click checks that the link itself would get the click, not the main menu below it.
+  await quick.getByRole('button', { name: 'Testimonials' }).hover();
+  await quick.getByRole('link', { name: 'Testimonial 1' }).click({ trial: true, timeout: 3000 });
+  await quick.getByRole('button', { name: 'Policies' }).hover();
+  await quick.getByRole('link', { name: 'CSR Policy' }).click({ trial: true, timeout: 3000 });
+  await quick.getByRole('link', { name: 'Privacy Policy' }).click();
+  await expect(page).toHaveURL(/\/privacy-policy$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Privacy Policy' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What we collect' })).toBeVisible();
+
+  // The footer lists it with the other policies, and the Sitemap page has it too.
+  await expect(page.locator('footer').getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy-policy');
+  await page.goto('/sitemap');
+  await expect(page.locator('main').getByRole('link', { name: 'Privacy Policy' })).toHaveAttribute('href', '/privacy-policy');
+});
+
 test('formatted text shows bold, italic, links and lists, and unsafe links are not links', async ({ page, request }) => {
   const jwt = await token(request);
   const { sections } = await facilitiesSections(request, jwt);

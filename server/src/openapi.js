@@ -1,5 +1,5 @@
 // OpenAPI 3.1 description of the HATSOFF API, served at /api/openapi.json and shown
-// by Swagger UI at /api/docs. Keep it in step with routes/api.js and admin/routes.js
+// by Swagger UI at /api/docs. Keep it in step with routes/api.js, chat/routes.js, admin/routes.js and admin/chatLeads.js
 // (test/openapi.test.js checks that the documented endpoints exist and the file is valid).
 
 const str = { type: 'string' };
@@ -30,7 +30,8 @@ const tableParam = {
   required: true,
   schema: {
     type: 'string',
-    enum: ['pages', 'page_sections', 'section_items', 'home_highlights', 'nav_links', 'site_settings', 'contact_details', 'news_items'],
+    enum: ['pages', 'page_sections', 'section_items', 'home_highlights', 'nav_links', 'site_settings', 'contact_details', 'news_items',
+      'chat_suggestions'],
   },
 };
 const idParam = (description) => ({ name: 'id', in: 'path', required: true, description, schema: str });
@@ -45,6 +46,8 @@ export const openapi = {
       '',
       '**Public content** endpoints are read-only and need no login.',
       '',
+      '**Chat** endpoints serve the chat assistant on the website: a visitor leaves an email address and phone number (`POST /chat/leads`), gets a chat token, and asks questions with it (`POST /chat/ask`). Answers come from the website content only.',
+      '',
       '**Admin** endpoints power the admin portal at `/admin`. Logging in gives a **JSON Web Token** (JWT, HS256, valid 12 hours). Two ways to use one here:',
       '',
       '- **Bearer token** (easiest): run `POST /admin/token` with your email and password, copy `access_token`, click **Authorize** and paste it under `bearerAuth`.',
@@ -58,10 +61,12 @@ export const openapi = {
   servers: [{ url: '/api' }],
   tags: [
     { name: 'Public content', description: 'Read-only content used by the website' },
+    { name: 'Chat', description: 'The chat assistant on the website (no login; questions need a chat token)' },
     { name: 'Admin: session', description: 'Log in, log out, your account' },
     { name: 'Admin: content', description: 'Read and change rows in the content tables' },
     { name: 'Admin: history', description: 'Change history and undo' },
     { name: 'Admin: media', description: 'Images, PDFs and videos' },
+    { name: 'Admin: chat', description: 'Visitors who left their details in the chat, and their questions' },
     { name: 'Admin: users', description: 'Admin portal accounts (admin role only)' },
   ],
   paths: {
@@ -106,6 +111,41 @@ export const openapi = {
           { name: 'slug', in: 'path', required: true, example: 'facilities', schema: { type: 'string', pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } },
         ],
         responses: { 200: json(ref('Page')), 400: E400, 404: E404 },
+      },
+    },
+
+    // ------------------------------------------------------------------ chat assistant
+    '/chat/suggestions': {
+      get: {
+        tags: ['Chat'],
+        summary: 'The buttons offered after "How can I help you?"',
+        responses: { 200: json({ type: 'object', properties: { suggestions: arrayOf(ref('ChatSuggestion')) } }), 404: err('The chat is switched off (site setting chat_enabled)') },
+      },
+    },
+    '/chat/leads': {
+      post: {
+        tags: ['Chat'],
+        summary: "A visitor's email address and phone number → a chat token",
+        description:
+          'One row per email address: the same email again updates the phone number and returns a token for the same visitor. ' +
+          'A new visitor is emailed to CHAT_NOTIFY_EMAIL, if set. At most 10 per hour per IP address.',
+        requestBody: body(ref('ChatLeadRequest')),
+        responses: {
+          200: json(ref('ChatLeadResponse'), 'A returning visitor'),
+          201: json(ref('ChatLeadResponse'), 'A new visitor'),
+          400: E400,
+          404: err('The chat is switched off'),
+          429: err('Too many attempts'),
+        },
+      },
+    },
+    '/chat/ask': {
+      post: {
+        tags: ['Chat'],
+        summary: 'Ask a question; the answer comes from the website content',
+        description: 'Every question is stored with how it was answered, for the team (admin portal → Chat enquiries). At most 60 per 10 minutes per IP address.',
+        requestBody: body(ref('ChatQuestion')),
+        responses: { 200: json(ref('ChatAnswer')), 400: E400, 401: err('No valid chat token: ask for the email and phone again'), 429: err('Too many questions') },
       },
     },
 
@@ -440,6 +480,71 @@ export const openapi = {
     },
 
     // ------------------------------------------------------------------ admin: users
+    // ------------------------------------------------------------------ admin: chat enquiries
+    '/admin/chat/leads': {
+      get: {
+        tags: ['Admin: chat'],
+        summary: 'Visitors who left their details in the chat, most recent first (50 per page)',
+        security: session,
+        parameters: [
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['new', 'contacted', 'closed'] } },
+          { name: 'q', in: 'query', schema: str, description: 'Search in email, phone and notes' },
+          { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
+        ],
+        responses: {
+          200: json({
+            type: 'object',
+            properties: {
+              leads: arrayOf(ref('ChatLead')),
+              hasMore: bool,
+              page: int,
+              counts: { type: 'object', properties: { new: int, contacted: int, closed: int } },
+            },
+          }),
+          401: E401,
+        },
+      },
+    },
+    '/admin/chat/leads/{id}': {
+      get: {
+        tags: ['Admin: chat'],
+        summary: 'One visitor and every question they asked',
+        security: session,
+        parameters: [idParam('Chat enquiry id')],
+        responses: { 200: json({ type: 'object', properties: { lead: ref('ChatLead'), messages: arrayOf(ref('ChatMessage')) } }), 401: E401, 404: E404 },
+      },
+      put: {
+        tags: ['Admin: chat'],
+        summary: 'Change the status or the notes',
+        security: sessionWrite,
+        parameters: [idParam('Chat enquiry id')],
+        requestBody: body({
+          type: 'object',
+          properties: { status: { type: 'string', enum: ['new', 'contacted', 'closed'] }, notes: { type: ['string', 'null'], maxLength: 4000 } },
+        }),
+        responses: { 200: json(ref('ChatLead')), 400: E400, 401: E401, 403: E403, 404: E404 },
+      },
+      delete: {
+        tags: ['Admin: chat'],
+        summary: 'Delete the visitor and their questions for good (admin role)',
+        security: sessionWrite,
+        parameters: [idParam('Chat enquiry id')],
+        responses: { 200: json({ type: 'object', properties: { ok: bool } }), 401: E401, 403: E403, 404: E404 },
+      },
+    },
+    '/admin/chat/export': {
+      get: {
+        tags: ['Admin: chat'],
+        summary: 'The chat enquiries as a spreadsheet (CSV, opens in Excel)',
+        security: session,
+        parameters: [
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['new', 'contacted', 'closed'] } },
+          { name: 'q', in: 'query', schema: str },
+        ],
+        responses: { 200: { description: 'CSV file', content: { 'text/csv': { schema: str } } }, 401: E401 },
+      },
+    },
+
     '/admin/users': {
       get: {
         tags: ['Admin: users'],
@@ -739,10 +844,101 @@ export const openapi = {
           originalHeight: { type: 'integer', description: 'When resized' },
         },
       },
+      ChatSuggestion: {
+        type: 'object',
+        required: ['label', 'question'],
+        properties: {
+          label: str,
+          question: str,
+          slug: { ...str, description: 'Answer from this page (send it with the question)' },
+        },
+        example: { label: 'Accommodation', question: 'I want to know about the accommodation', slug: 'accommodation' },
+      },
+      ChatLeadRequest: {
+        type: 'object',
+        required: ['email', 'phone'],
+        properties: {
+          email: { type: 'string', format: 'email', maxLength: 200 },
+          phone: { type: 'string', maxLength: 30, description: '7 to 15 digits; spaces, +, -, ( ) allowed' },
+          page: { ...str, description: 'Where the chat was started, e.g. /facilities' },
+          website: { ...str, description: 'Leave empty (hidden field that catches spam robots)' },
+        },
+        example: { email: 'pilot@example.com', phone: '+91 98450 12345', page: '/facilities' },
+      },
+      ChatLeadResponse: {
+        type: 'object',
+        properties: { token: str, expiresInDays: int, suggestions: arrayOf(ref('ChatSuggestion')) },
+      },
+      ChatQuestion: {
+        type: 'object',
+        required: ['token', 'question'],
+        properties: {
+          token: { ...str, description: 'From POST /chat/leads' },
+          question: { type: 'string', maxLength: 500 },
+          slug: { ...str, description: 'Answer from this page (from a suggestion button)' },
+        },
+        example: { token: 'eyJ…', question: 'I want to know about the accommodation' },
+      },
+      ChatAnswer: {
+        type: 'object',
+        required: ['kind', 'text'],
+        properties: {
+          kind: {
+            type: 'string',
+            enum: ['page', 'list', 'contact', 'handoff', 'smalltalk', 'none'],
+            description: 'page: from one page; list: several pages; contact: details or address; handoff/none: passed to the team',
+          },
+          title: str,
+          text: str,
+          points: { ...arrayOf(str), description: 'The main points of the page section' },
+          more: { ...int, description: 'How many more points the page has' },
+          items: arrayOf({ type: 'object', properties: { title: str, text: str, url: str } }),
+          contact: arrayOf({ type: 'object', properties: { kind: str, label: str, value: str } }),
+          links: arrayOf({ type: 'object', properties: { label: str, url: str } }),
+          suggestions: arrayOf(ref('ChatSuggestion')),
+        },
+        example: {
+          kind: 'page',
+          title: 'Accommodation',
+          text: 'HATSOFF provides facility for stay of the visiting pilots within the campus…',
+          points: ['Fully Equipped Gymnasium.'],
+          more: 0,
+          links: [{ label: 'Open the Accommodation page', url: '/accommodation' }],
+          suggestions: [{ label: 'Facilities', question: 'What facilities do you have?', slug: 'facilities' }],
+        },
+      },
+      ChatLead: {
+        type: 'object',
+        properties: {
+          id: int,
+          email: str,
+          phone: str,
+          sourcePage: nstr,
+          status: { type: 'string', enum: ['new', 'contacted', 'closed'] },
+          notes: nstr,
+          createdAt: { type: 'string', format: 'date-time' },
+          lastSeenAt: { type: 'string', format: 'date-time' },
+          questions: int,
+          forTeam: { ...int, description: 'Questions the assistant passed to the team (no answer, prices, bookings)' },
+          lastQuestion: nstr,
+        },
+      },
+      ChatMessage: {
+        type: 'object',
+        properties: {
+          id: int,
+          question: str,
+          outcome: { type: 'string', enum: ['page', 'list', 'contact', 'handoff', 'smalltalk', 'none'] },
+          answerSlug: nstr,
+          answerTitle: nstr,
+          createdAt: { type: 'string', format: 'date-time' },
+        },
+      },
       Summary: {
         type: 'object',
         properties: {
           counts: { type: 'object', additionalProperties: int },
+          chat: { type: 'object', properties: { new: int, total: int }, description: 'Chat enquiries: new ones, and all' },
           recentChanges: arrayOf(ref('HistoryEntry')),
           environment: ref('Environment'),
         },

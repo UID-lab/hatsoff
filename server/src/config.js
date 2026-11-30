@@ -63,6 +63,18 @@ const EnvSchema = z.object({
   SMTP_PASS: z.string().default(''),
   // Sender, e.g. "HATSOFF Website <no-reply@hatsoff-training.com>". Default: SMTP_USER.
   MAIL_FROM: z.string().default(''),
+
+  // ---- Chat assistant ----
+  // Who is emailed when a visitor leaves their email and phone number in the chat, e.g.
+  // "training@hatsoff-training.com" (several: separate with commas). Empty = no email; the
+  // enquiries are always listed in the admin portal under "Chat enquiries".
+  CHAT_NOTIFY_EMAIL: z
+    .string()
+    .default('')
+    .refine(
+      (v) => v.split(',').every((a) => !a.trim() || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.trim())),
+      'CHAT_NOTIFY_EMAIL must be one or more email addresses, separated by commas'
+    ),
 });
 
 const parsed = EnvSchema.safeParse(process.env);

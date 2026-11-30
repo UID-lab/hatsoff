@@ -29,6 +29,11 @@ const FRIENDLY = {
   page_sections_page_id_fkey: 'Choose an existing page (or other rows still use this one)',
   section_items_section_id_fkey: 'Choose an existing section (or other rows still use this one)',
   nav_links_parent_id_fkey: 'Choose an existing menu link (or other links still sit under this one)',
+  chat_suggestions_label_check: 'The button text must have 1 to 40 characters',
+  chat_suggestions_question_check: 'The question may have at most 200 characters',
+  chat_suggestions_page_id_fkey: 'Choose an existing page',
+  chat_leads_status_check: 'The status must be new, contacted or closed',
+  chat_leads_notes_check: 'The notes may have at most 4000 characters',
 };
 
 // eslint-disable-next-line no-unused-vars

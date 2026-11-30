@@ -44,7 +44,7 @@ export default function TablePage() {
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => params.get('q') || '');
   const [editing, setEditing] = useState(null); // { row } | { row: null } for new
   const [order, setOrder] = useState(null); // ids in their new order while a reorder is saved
   const sensors = useSensors(

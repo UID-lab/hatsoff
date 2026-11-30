@@ -19,6 +19,9 @@ DROP TABLE IF EXISTS home_highlights   CASCADE;
 DROP TABLE IF EXISTS news_items        CASCADE;
 DROP TABLE IF EXISTS contact_details   CASCADE;
 DROP TABLE IF EXISTS site_settings     CASCADE;
+-- Content created by a migration (0003, chat assistant); the migration creates it again.
+-- Chat enquiries (chat_leads, chat_messages) and admin_users are kept, like change_history.
+DROP TABLE IF EXISTS chat_suggestions  CASCADE;
 -- Re-applying the base schema also re-applies every migration (see db/migrations).
 DROP TABLE IF EXISTS schema_migrations;
 -- change_history is never dropped here: it is the record of edits (see the end of this file).

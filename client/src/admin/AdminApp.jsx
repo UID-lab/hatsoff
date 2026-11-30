@@ -3,6 +3,7 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import AccountPage from './AccountPage.jsx';
 import AdminLayout from './AdminLayout.jsx';
+import ChatLeadsPage from './ChatLeadsPage.jsx';
 import { AuthProvider, useAuth } from './AuthContext.jsx';
 import Dashboard from './Dashboard.jsx';
 import ForgotPasswordPage from './ForgotPasswordPage.jsx';
@@ -47,6 +48,7 @@ export default function AdminApp() {
               <Route path="t/:table" element={<TablePage />} />
               <Route path="history" element={<HistoryPage />} />
               <Route path="media" element={<MediaPage />} />
+              <Route path="chat" element={<ChatLeadsPage />} />
               <Route
                 path="users"
                 element={

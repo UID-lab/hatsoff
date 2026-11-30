@@ -49,6 +49,36 @@ export async function readToken(token) {
   }
 }
 
+// ---- Chat assistant ----
+// A visitor who left their email and phone in the chat gets a token for their questions,
+// so they aren't asked again (it's kept in their browser for CHAT_DAYS). Same key, but a
+// different audience: a chat token is never accepted by the admin portal, nor the reverse.
+const CHAT_AUDIENCE = 'hatsoff-chat';
+export const CHAT_DAYS = 30;
+
+export function createChatToken(leadId) {
+  return new SignJWT({})
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setSubject(String(leadId))
+    .setIssuer(ISSUER)
+    .setAudience(CHAT_AUDIENCE)
+    .setIssuedAt()
+    .setExpirationTime(`${CHAT_DAYS}d`)
+    .sign(key);
+}
+
+/** The chat visitor (lead) id in a genuine, unexpired chat token, otherwise null. */
+export async function readChatToken(token) {
+  if (!sessionsEnabled || typeof token !== 'string' || !token || token.length > 2048) return null;
+  try {
+    const { payload } = await jwtVerify(token, key, { algorithms: ['HS256'], issuer: ISSUER, audience: CHAT_AUDIENCE });
+    const id = Number(payload.sub);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The token from an "Authorization: Bearer …" header, or null. Other schemes (e.g. the
  *  Basic login a proxy may add on staging) are ignored. */
 export function bearerToken(req) {

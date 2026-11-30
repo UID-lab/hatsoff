@@ -64,7 +64,8 @@ test('every documented endpoint exists on the server (and nothing is changed whi
     const message = res.body?.error?.message || '';
     assert.doesNotMatch(message, /No (admin )?API route/, `${method.toUpperCase()} ${url} is documented but missing`);
     assert.ok(res.status < 500, `${method.toUpperCase()} ${url} answered ${res.status}: ${message}`);
-    if (method === 'get' && !needsQuery) assert.equal(res.status, 200, `GET ${url} answered ${res.status}: ${message}`);
+    // GETs answer 200, except those that need a query parameter or name a row that doesn't exist.
+    if (method === 'get' && !needsQuery && !p.includes('{id}')) assert.equal(res.status, 200, `GET ${url} answered ${res.status}: ${message}`);
   }
-  assert.ok(operations.length >= 38);
+  assert.ok(operations.length >= 46);
 });

@@ -18,6 +18,7 @@ import { coerceRow, describeTables, relationOptions, tableMeta, TABLES } from '.
 import { createMediaHandlers, listMediaFiles, renameMediaFile, resolveMediaFile, restoreMediaFile, trashMediaFile } from './media.js';
 import { countMediaUses, findMediaUses, replaceMediaPath } from './mediaUsage.js';
 import { optimizeLibrary } from './optimizeMedia.js';
+import { createChatLeadsRouter } from './chatLeads.js';
 import { contentFor } from '../services/content.js';
 
 const ident = (s) => `"${String(s).replace(/"/g, '""')}"`;
@@ -197,7 +198,10 @@ export function createAdminRouter({ mediaDir }) {
         `SELECT id, changed_at, COALESCE(app_user, db_user) AS who, table_name, row_key, action, summary, note, txid
            FROM recent_changes LIMIT 8`
       );
-      res.json({ counts, recentChanges: recent, environment: config.SITE_ENV });
+      const { rows: chat } = await adminPool.query(
+        `SELECT (count(*) FILTER (WHERE status = 'new'))::int AS new, count(*)::int AS total FROM chat_leads`
+      );
+      res.json({ counts, chat: chat[0], recentChanges: recent, environment: config.SITE_ENV });
     })
   );
 
@@ -460,6 +464,9 @@ export function createAdminRouter({ mediaDir }) {
       res.json(await optimizeLibrary(mediaDir, { apply }));
     })
   );
+
+  // ---------------------------------------------------------------- chat enquiries
+  r.use('/chat', createChatLeadsRouter());
 
   // ---------------------------------------------------------------- admin users (admins only)
   const users = Router();

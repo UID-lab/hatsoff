@@ -6,7 +6,8 @@ A modern, database-driven rebuild of [www.hatsoff-training.com](https://www.hats
 - **Backend:** Express 4 JSON API (`server/`)
 - **Database:** PostgreSQL. All site content (text, images, links, menus, contact details) lives in the database (`db/`)
 - **Admin portal** at `/admin`: log in to change every text, image, link, menu and setting, with a formatting toolbar, a live preview before saving and drag-and-drop ordering; upload, rename and delete files (photos are resized automatically); see or undo every change. Forgotten passwords are reset by email
-- **Tests**: server tests and browser tests of the website and the portal (`npm test`)
+- **Chat assistant** on every page (the helicopter button): asks for the visitor's email and phone number, then answers from the website's own content with a link to the page; every enquiry is listed in the admin portal (§ 5d). A **Privacy Policy** page explains how that data is handled
+- **Tests**: server tests and browser tests of the website, the chat and the portal (`npm test`)
 - **API documentation** (Swagger / OpenAPI) at `/api/docs`. Admin logins are JWTs: a cookie in the portal, `Authorization: Bearer` for API tools
 
 > 📘 **How it all works** (architecture, database design, request flows and diagrams): see **[PROJECT_GUIDE.md](PROJECT_GUIDE.md)**.
@@ -39,7 +40,7 @@ npm run dev:client     # website on http://localhost:5173
 
 | Open | For |
 |---|---|
-| **http://localhost:5173** | the website |
+| **http://localhost:5173** | the website (the helicopter button at the bottom right is the chat assistant, § 5d) |
 | **http://localhost:5173/admin** | the admin portal (§ 5a) |
 | **http://localhost:5173/api/docs** | the API documentation (§ 5c) |
 
@@ -128,6 +129,8 @@ It creates the tables (`db/schema.sql`), applies the structure changes in `db/mi
 ✔ Applied ../db/schema.sql
 ✔ Applied migration 0001_admin_portal.sql
 ✔ Applied migration 0002_password_reset.sql
+✔ Applied migration 0003_chatbot.sql
+✔ Applied migration 0004_privacy_policy.sql
 ✔ Applied ../db/seed.sql
 ```
 Admin-portal logins are kept when you run it again; only the content is reloaded.
@@ -215,6 +218,8 @@ Then log in at `/admin` with that email and password.
 | **Site settings**, **Contact details**, **News items** | Logo, footer text, header button, on/off switches, phone numbers, address, press links |
 | **Media library** | Upload images (JPG, PNG, WebP, GIF), PDFs and videos (MP4, WebM). Photos are resized to fit 2000 px, turned upright, and stripped of hidden camera and GPS details. Each file shows where it is used; **Rename** (links follow) and **Delete** (only when unused) both have **Undo**. Admins can also make the images already there web-sized. In any image or link field, **Choose…** / **File…** picks one |
 | **Change history** | Every change, who made it and when. **Undo** one change, or **Undo all** for everything saved together |
+| **Chat enquiries** | Everyone who left their email and phone number in the chat, with every question and how it was answered. Mark them *Contacted* or *Closed*, add notes, search, **Export (Excel)**; admins can delete one for good (§ 5d) |
+| **Chat suggestions** | The buttons the chat offers after "How can I help you?" (drag to reorder). The chat's texts are under **Site settings** (keys starting with `chat_`) |
 | **Users** (admins only) | Add people, choose their role, set a new password, deactivate them |
 | **Your account** | Change your password |
 
@@ -237,7 +242,7 @@ Then, with the database running:
 ```bash
 npm test
 ```
-This runs the server tests (`npm run test:server`, about 10 seconds) and then the browser tests (`npm run test:e2e`, about a minute), which click through the website and the admin portal in a real browser. Either can be run on its own.
+This runs the server tests (`npm run test:server`, about 10 seconds) and then the browser tests (`npm run test:e2e`, about a minute), which click through the website, the chat and the admin portal in a real browser. Either can be run on its own.
 
 The browser tests never touch your content or images: each run creates a throwaway database next to yours (`hatsoff_e2e`) and a temporary media folder, starts its own server on port 4400, and removes everything afterwards. If one fails, a screenshot and a report are in `client/test-results/e2e/` (open the report with `npx --prefix client playwright show-report client/test-results/e2e/report`).
 
@@ -258,6 +263,33 @@ then send it with every request:
 ```bash
 curl -s http://localhost:4000/api/admin/me -H 'Authorization: Bearer PASTE_THE_ACCESS_TOKEN'
 ```
+
+### 5d. Chat assistant (the helicopter button)
+
+Every page of the website has a round button with a helicopter at the bottom right (**Ask us**). It opens a chat that:
+
+1. greets the visitor and asks for their **email address**, then their **phone number** (with a short privacy note and a link to the **Privacy Policy** page);
+2. asks **"How can I help you?"** and offers suggestion buttons (Training courses, Simulators, Facilities, Accommodation, Certificates, How to reach us, Contact us);
+3. **answers from the website's own content**: for example *"I want to know about the accommodation"* gets the Accommodation page's text, its list of facilities, and an **Open the Accommodation page** button. A question matching several pages (such as *"Which training courses do you offer?"*) gets a link to each. Contact questions get the phone numbers and email; *"Where are you?"* gets the address and the route map;
+4. passes on what the website can't answer (prices, dates, anything not on the site, *"call me"*): it tells the visitor the team will reply to their email, and shows the contact numbers.
+
+Questions about the visitor's own data (*"What do you do with my phone number?"*, *"Do you use cookies?"*, *"Please delete my data"*) are answered from the Privacy Policy page. That page is used for nothing else: it mentions email, phone numbers and the route map, but *"What is your phone number?"* still gets the contact details.
+
+It understands the visitor's own words for things ("hostel", "room" or "where can I stay" → Accommodation; "gym" → the gymnasium; "sim" → simulators). It uses no AI service: nothing is sent outside your server, there is no cost per question, and it never makes up facts, because every answer is text from a page. If a page changes in the admin portal, the chat answers with the new text within 30 seconds.
+
+Try it: run the project (§ 5), open http://localhost:5173 and click the helicopter.
+
+**In the admin portal:**
+- **Chat enquiries** lists everyone who left their details, newest first: email, phone, where they started, every question, and **For the team** when the chat passed something on. Set the status (**New** → **Contacted** → **Closed**), add notes, search, or **Export (Excel)**. The dashboard shows how many are new.
+- **Chat suggestions**: the buttons (text, the question each asks, and optionally the page to answer from). Drag to reorder; switch one off with **Visible on the site**.
+- **Site settings** → keys starting with `chat_`: everything the chat says (`chat_greeting`, `chat_ask_email`, `chat_privacy_note`, `chat_ask_phone`, `chat_ask_help`, `chat_no_answer`, `chat_handoff`), its name (`chat_bot_name`), the text beside the button (`chat_launcher_label`), the link after the privacy note (`chat_privacy_url`, `chat_privacy_label`; an empty `chat_privacy_url` shows no link), and **`chat_enabled`** to switch the whole chat off. `{email}` in a text becomes the visitor's email address.
+- **Pages** → `privacy-policy`: the Privacy Policy's text (one section per heading), like any other page.
+
+**Email to the team:** set `CHAT_NOTIFY_EMAIL` in `server/.env` (e.g. `training@hatsoff-training.com`; several addresses separated by commas) and the email settings (§ 6d step 3). Each new visitor is then emailed with their email, phone and a link to Chat enquiries. In development the email is printed in the API terminal instead.
+
+**Privacy:** the email addresses, phone numbers and questions are personal data. They're visible only in the admin portal (not to DBeaver editors), aren't copied into the change history, and are kept until someone deletes them. Delete an enquiry when the person asks (**Delete this enquiry**, admins), and regularly delete ones you no longer need. A visitor's browser remembers their details for 30 days, so they aren't asked again; **Start over** (↻) in the chat forgets them.
+
+**Privacy Policy page** (`/privacy-policy`: under **Policies** in the top bar, in the footer, on the Sitemap, and linked from the chat). It says what the website collects and why, who sees it, how long it's kept, what's stored in the browser, and how to ask for a copy, a correction or deletion. ⚠️ **Its wording is a starting point, not legal advice: have it checked before going live**, then keep it true. For example, if you add analytics or a contact form, or start keeping enquiries for a set time, say so there and change its *Last updated* date.
 
 ---
 
@@ -352,10 +384,12 @@ SMTP_PORT=587
 SMTP_USER=no-reply@hatsoff-training.com
 SMTP_PASS=MAIL_PASSWORD
 MAIL_FROM=HATSOFF Website <no-reply@hatsoff-training.com>
+CHAT_NOTIFY_EMAIL=
 ```
 - Choose `WEB_PASSWORD` and `ADMIN_PASSWORD` (strong, different); step 6 gives them to the logins.
 - Create `JWT_SECRET` with `openssl rand -hex 32`, **a different one for each environment**. It signs the login tokens; without it the admin portal stays switched off.
 - **Email** (for "Forgot your password?"): the SMTP details of a mailbox that may send email. Your email provider gives these, for example Google Workspace (`smtp.gmail.com`, port 587, an *app password*) or Microsoft 365 (`smtp.office365.com`, port 587); a sending service such as Amazon SES, Brevo or Mailgun works too. For port 465 also add `SMTP_SECURE=true`. Reset links point to `SITE_URL`, so it must be right. Without these settings everything else works, and an admin sets new passwords instead.
+- **Chat enquiries by email** (optional): on production, set `CHAT_NOTIFY_EMAIL` to the address that should hear about each new chat visitor (needs the email settings above). Leave it empty on staging, so tests there don't email the team.
 - On production, add `API_DOCS_ENABLED=false` if the API documentation shouldn't be public.
 
 **4. Media.** From your laptop:
@@ -375,7 +409,7 @@ docker run --rm --network hatsoff-$ENV --env-file server/.env \
   hatsoff-web:$ENV npm run db:setup:force
 ```
 
-**6. Database logins** for the website (`hatsoff_web`, read-only), the admin portal (`hatsoff_admin`) and DBeaver (`hatsoff_editor`). The `\password` commands ask for a password: use `WEB_PASSWORD` and `ADMIN_PASSWORD` from step 3, and a new one for `hatsoff_editor`:
+**6. Database logins** for the website (`hatsoff_web`: reads content, and can only add chat enquiries), the admin portal (`hatsoff_admin`) and DBeaver (`hatsoff_editor`). The `\password` commands ask for a password: use `WEB_PASSWORD` and `ADMIN_PASSWORD` from step 3, and a new one for `hatsoff_editor`:
 ```bash
 docker exec -i hatsoff-$ENV-db psql -U hatsoff -d hatsoff < db/roles.sql
 docker exec -it hatsoff-$ENV-db psql -U hatsoff -d hatsoff -c '\password hatsoff_web'
@@ -459,6 +493,10 @@ docker run -d --name hatsoff-$ENV-web --network hatsoff-$ENV --restart unless-st
 ```
 Check: `https://…/api/health` shows `"ok"`. **Never run `db:setup` / `db:seed` on a server again after step 5 of § 6d**; they replace all content.
 
+> **The chat assistant** arrives with a normal deploy: `db:migrate` adds its tables, settings and buttons (migration 0003), and new permissions for `hatsoff_web` and `hatsoff_admin`. It is switched on straight away; to keep it hidden until you're ready, switch off `chat_enabled` under **Site settings** first. Optionally add `CHAT_NOTIFY_EMAIL` to production's `server/.env`.
+
+> **The Privacy Policy page** arrives the same way: `db:migrate` adds it (migration 0004), with its links under **Policies** and on the Sitemap, and the chat's link to it. It never overwrites anything: a page, link or setting that already exists is kept as it is. Have its wording checked (§ 5d) before that deploy reaches production.
+
 > **A server set up before the admin portal existed** needs these once, around its first deploy of this version: add `ADMIN_DATABASE_URL`, `JWT_SECRET` and the email settings to its `server/.env` (§ 6d step 3); run the `db/roles.sql` and `\password hatsoff_admin` commands (§ 6d step 6); run the `chown` from § 6d step 4; deploy as above (`db:migrate` adds the admin tables); then create the first login (§ 6d step 8). (If a server already has `SESSION_SECRET` from an earlier version, rename it to `JWT_SECRET`.)
 
 ### 6g. Content in each environment
@@ -491,6 +529,8 @@ Check: `https://…/api/health` shows `"ok"`. **Never run `db:setup` / `db:seed`
 - [ ] Email settings in place, and "Forgot your password?" tried once on each environment (the link must open that environment's address).
 - [ ] The media folder is writable by the website (`chown -R 1000:1000`, no `:ro`) and is part of the daily backup: uploads are only there.
 - [ ] Decided whether the API documentation stays public on production (`API_DOCS_ENABLED=false` hides it).
+- [ ] The chat assistant tried on production (helicopter button): its texts and buttons reviewed (**Site settings** `chat_…`, **Chat suggestions**), `CHAT_NOTIFY_EMAIL` set if the team wants an email per enquiry, and someone checks **Chat enquiries** regularly.
+- [ ] The **Privacy Policy** page checked by whoever looks after legal matters, with the right *Last updated* date (**Pages** → `privacy-policy`).
 - [ ] Daily backups of the production database and media, copied off the server; one test restore done.
 - [ ] Uptime monitoring on `https://www.hatsoff-training.com/api/health`.
 - [ ] Home page wording and alt texts reviewed (PROJECT_GUIDE.md § 15).
@@ -526,6 +566,7 @@ Check: `https://…/api/health` shows `"ok"`. **Never run `db:setup` / `db:seed`
 | `SMTP_SECURE` | `false` | `true` for TLS from the start (port 465) |
 | `SMTP_USER` / `SMTP_PASS` | empty | Login of the sending mailbox |
 | `MAIL_FROM` | `SMTP_USER` | Sender, e.g. `HATSOFF Website <no-reply@hatsoff-training.com>` |
+| `CHAT_NOTIFY_EMAIL` | empty | Who is emailed about each new chat visitor (§ 5d); several: separate with commas. Needs the SMTP settings. Empty = no email (the enquiries are always in the admin portal) |
 
 **`client/.env`** (optional): `VITE_API_BASE_URL`. Set it only when the API is hosted on a different domain.
 
@@ -549,8 +590,8 @@ Check: `https://…/api/health` shows `"ok"`. **Never run `db:setup` / `db:seed`
 | `npm run admin:list` | List the portal logins |
 | `npm run media:optimize` | Lists the images in the media folder that are too large or would get much smaller; `-- --apply` makes them web-sized (originals kept in `media/.originals`) |
 | `npm test` | All tests: server tests, then browser tests (§ 5b) |
-| `npm run test:server` | 73 server tests: public API, admin API (logins, JWT, password reset, uploads, reordering, preview, media), API documentation, website server, change history and undo, migrations, staging mode (needs a migrated, seeded database, and the media files from § 4 for one test). Never sends real email |
-| `npm run test:e2e` | 25 browser tests of the website and the admin portal, on a throwaway database and media folder |
+| `npm run test:server` | 89 server tests: public API, chat assistant and chat enquiries, admin API (logins, JWT, password reset, uploads, reordering, preview, media), API documentation, website server, change history and undo, migrations, staging mode (needs a migrated, seeded database, and the media files from § 4 for one test). Never sends real email |
+| `npm run test:e2e` | 33 browser tests of the website, the chat and the admin portal, on a throwaway database and media folder |
 | `npm run test:setup` | Once: download the browser for the browser tests |
 | `docker compose up -d` / `stop` / `down -v` | Start / stop / delete the Docker database (`-v` deletes its data) |
 | `docker compose exec db psql -U hatsoff` | Open a SQL prompt on the Docker database |
@@ -599,6 +640,12 @@ Inside `server/` the scripts are named `dev`, `start`, `db:setup`, `test`. Insid
 | Browser tests: *"Could not create the test database"* | Your database user may not create databases | As a superuser: `ALTER ROLE hatsoff CREATEDB` (Docker's user already can), or set `E2E_DATABASE_URL` to an empty database the tests may use |
 | Browser tests: *"Executable doesn't exist"* | The test browser isn't installed | `npm run test:setup` |
 | Browser tests: *"The test server did not start"* / port 4400 in use | Something else uses port 4400 | `E2E_PORT=4410 npm run test:e2e` |
+| No helicopter (chat) button on the website | `chat_enabled` isn't `true`, or `npm run db:migrate` hasn't run (no chat settings yet) | **Site settings** → `chat_enabled` → on; on a server, deploy (§ 6f) |
+| No Privacy Policy page (404), or no "Read our privacy policy" link in the chat | `npm run db:migrate` hasn't run (migration 0004), or `chat_privacy_url` is empty | Run it (on a server: deploy, § 6f), or fill in **Site settings** → `chat_privacy_url` |
+| The chat says *"The chat isn't available right now"* | `JWT_SECRET` is missing on this server (it also signs the chat's tokens) | Set `JWT_SECRET` (§ 6d step 3), restart |
+| The chat answers the wrong page, or "I couldn't find that" for something on the site | It matches words; the visitor used a word the site doesn't | Teach it the word in `server/src/chat/text.js` (`SYNONYM_GROUPS`), or add a **Chat suggestions** button for that page (PROJECT_GUIDE.md § 14) |
+| Chat enquiries aren't emailed to the team | `CHAT_NOTIFY_EMAIL` or the email settings missing; only *new* visitors are emailed | Set both (§ 6d step 3), restart; the server log says `Could not email the chat enquiry…` with the mail server's reason |
+| *"Too many attempts"* in the chat | 10 attempts to leave details per hour per IP address (60 questions per 10 minutes) | Wait; it protects against spam robots |
 
 ---
 
@@ -651,9 +698,9 @@ SELECT undo_transaction(4567);  -- everything saved together (use this after del
 | Login | Used by | Can |
 |---|---|---|
 | `hatsoff` (owner) | `db:setup`, `db:migrate` only | Everything. Don't use it for day-to-day editing |
-| `hatsoff_admin` | The admin portal (`ADMIN_DATABASE_URL`) | Add, change and delete content rows; read the history; undo; manage portal users. **Cannot** change table structure, delete portal users, or alter the history |
-| `hatsoff_editor` | People editing in DBeaver | Add, change and delete content rows; read the history; undo. **Cannot** drop or empty tables, change their structure, or alter the history |
-| `hatsoff_web` | The website | Read content only |
+| `hatsoff_admin` | The admin portal (`ADMIN_DATABASE_URL`) | Add, change and delete content rows; read the history; undo; manage portal users; read, update and delete chat enquiries. **Cannot** change table structure, delete portal users, or alter the history |
+| `hatsoff_editor` | People editing in DBeaver | Add, change and delete content rows; read the history; undo. **Cannot** drop or empty tables, change their structure, alter the history, or see chat enquiries |
+| `hatsoff_web` | The website | Read content; add chat enquiries (a visitor's email, phone and questions). **Cannot** read them back or change content |
 
 These are *database* logins, created by `db/roles.sql`. People log in to the admin portal with their own portal login (§ 5a), and the history shows their email. For DBeaver, to record **who** made each change, give each person their own database login instead of sharing `hatsoff_editor`: `CREATE ROLE jane LOGIN IN ROLE hatsoff_editor;` then `\password jane`.
 
@@ -671,8 +718,10 @@ Hatsoff/
 ├── package.json         root scripts (install:all, db:setup, dev:server, dev:client …)
 ├── docker-compose.yml   local PostgreSQL
 ├── Dockerfile           production image
-├── client/              React + Tailwind website (src/admin: the admin portal; e2e: browser tests)
-├── server/              Express API (src/admin: admin API, src/openapi.js: API docs; public/media files)
+├── client/              React + Tailwind website (src/admin: the admin portal; src/components/chat: the
+│                        chat assistant; e2e: browser tests)
+├── server/              Express API (src/admin: admin API, src/chat: chat assistant, src/openapi.js:
+│                        API docs; public/media files)
 ├── db/                  schema.sql, seed.sql, roles.sql (logins), migrations/ (structure changes)
 └── scripts/             fetch-media.sh
 ```

@@ -42,6 +42,7 @@ test('the toolbar and shortcuts format text, and the preview shows it formatted'
   await editor.getByLabel('Link to').press('Enter');
   await expect(text).toHaveValue('*Hello* **world**[link text](/contact-us)');
 
+  await select(0, 0); // let the link button finish first (it selects the link text next frame)
   await text.fill('Intro\nOne\nTwo');
   await select(6, 13);
   await toolbar.getByRole('button', { name: 'Bulleted list' }).click();
@@ -49,6 +50,7 @@ test('the toolbar and shortcuts format text, and the preview shows it formatted'
   await toolbar.getByRole('button', { name: 'Numbered list' }).click();
   await expect(text).toHaveValue('Intro\n1. One\n2. Two');
 
+  await select(0, 0);
   await text.fill('*Hello* **world** ***both***, see [contact](/contact-us).\n\n- One\n- Two');
   await editor.getByRole('button', { name: 'Preview' }).click();
   const frame = page.frameLocator('iframe[title="Preview of the page with your changes"]');

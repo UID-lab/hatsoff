@@ -61,6 +61,29 @@ export default function Dashboard() {
 
       {error && <ErrorBox error={error} onRetry={load} />}
       {!data && !error && <Loading />}
+      {data?.chat && (
+        <Link
+          to="/admin/chat"
+          className={`flex flex-wrap items-center gap-4 rounded-2xl border p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-card ${
+            data.chat.new ? 'border-lime-300 bg-lime-50' : 'border-slate-200 bg-white'
+          }`}
+        >
+          <span className="grid h-10 w-10 place-items-center rounded-xl bg-navy-900 text-white">
+            <Icon name="chat" className="h-5 w-5" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-display text-lg font-bold text-navy-950">
+              {data.chat.new ? `${data.chat.new} new chat ${data.chat.new === 1 ? 'enquiry' : 'enquiries'}` : 'Chat enquiries'}
+            </span>
+            <span className="block text-sm text-slate-600">
+              {data.chat.total
+                ? `${data.chat.total} ${data.chat.total === 1 ? 'person has' : 'people have'} left their email and phone number in the chat assistant.`
+                : 'Nobody has used the chat assistant yet.'}
+            </span>
+          </span>
+          <Icon name="chevronRight" className="h-5 w-5 text-slate-400" />
+        </Link>
+      )}
       {data && (
         <div className="grid gap-6 lg:grid-cols-5">
           <section aria-labelledby="content" className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2">

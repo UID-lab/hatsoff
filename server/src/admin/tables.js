@@ -81,6 +81,16 @@ export const TABLES = {
     listColumns: ['source', 'sort_order'],
     help: 'Press links. Shown only when the site setting news_ticker_enabled is "true".',
   },
+  chat_suggestions: {
+    label: 'Chat suggestions',
+    group: 'Chat',
+    order: 'sort_order, id',
+    titleColumns: ['label'],
+    listColumns: ['question', 'page_id', 'sort_order'],
+    help:
+      'The buttons the chat assistant offers after "How can I help you?". A button asks its question; ' +
+      'with a page chosen, the answer comes from that page. The chat texts are under Site settings (keys starting with chat_).',
+  },
 };
 
 // Fixed choices (mirror the CHECK constraints in db/schema.sql).
@@ -113,6 +123,11 @@ const RELATIONS = {
                  p.slug, s.section_type AS "sectionType"
             FROM page_sections s JOIN pages p ON p.id = s.page_id
            ORDER BY p.slug = 'home' DESC, p.title, s.sort_order, s.id`,
+  },
+  'chat_suggestions.page_id': {
+    table: 'pages',
+    sql: `SELECT id AS value, title || '  (/' || CASE WHEN slug = 'home' THEN '' ELSE slug END || ')' AS label, slug
+            FROM pages ORDER BY slug = 'home' DESC, title`,
   },
   'nav_links.parent_id': {
     table: 'nav_links',
@@ -159,6 +174,7 @@ const LABELS = {
   accent_color: 'Accent colour',
   kind: 'Type',
   source: 'Source (bold heading)',
+  question: 'Question it asks',
   updated_at: 'Last changed',
 };
 
@@ -179,6 +195,9 @@ const HELP = {
   'home_highlights.summary': 'A line break starts a new line.',
   'site_settings.key': 'Used by the website code to find this setting. Don\'t rename existing keys.',
   'contact_details.value': 'For the address, put each line on its own line.',
+  'chat_suggestions.label': 'The button text, e.g. "Accommodation" (at most 40 characters).',
+  'chat_suggestions.question': 'What the button asks the assistant. Empty = the button text.',
+  'chat_suggestions.page_id': 'Optional: answer from this page. Empty = the assistant looks for the best page.',
   body: 'A blank line starts a new paragraph; **text** makes text bold.',
   sort_order: 'Lower numbers come first.',
   is_active: 'Switch off to hide it from the site without deleting it.',

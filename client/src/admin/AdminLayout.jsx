@@ -15,6 +15,7 @@ const TABLE_ICON = {
   site_settings: 'sliders',
   contact_details: 'phone',
   news_items: 'mail',
+  chat_suggestions: 'sparkles',
 };
 
 function NavItem({ to, icon, children, end, external }) {
@@ -65,6 +66,11 @@ function Sidebar() {
         <div key={g.name}>
           <p className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-navy-300/70">{g.name}</p>
           <div className="space-y-1">
+            {g.name === 'Chat' && (
+              <NavItem to="/admin/chat" icon="chat">
+                Chat enquiries
+              </NavItem>
+            )}
             {g.items.map((t) => (
               <NavItem key={t.name} to={`/admin/t/${t.name}`} icon={TABLE_ICON[t.name] || 'list'}>
                 {t.label}

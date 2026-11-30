@@ -2,12 +2,13 @@
 -- Database logins for a staging or production server (run once per environment).
 --
 --   hatsoff         owner (created by Docker). Used only for db:setup and db:migrate.
---   hatsoff_web     the website. Read-only.
+--   hatsoff_web     the website. Reads content; the only thing it writes is chat enquiries
+--                   (a visitor's email, phone number and questions, see 0003_chatbot.sql).
 --   hatsoff_editor  people editing content in DBeaver. Can add, change and delete
 --                   content rows; can read change_history and undo changes; cannot
 --                   drop, empty or restructure tables, or alter the history.
---   hatsoff_admin   the admin portal (/admin), via ADMIN_DATABASE_URL. Content and
---                   admin-user accounts; same limits as hatsoff_editor otherwise.
+--   hatsoff_admin   the admin portal (/admin), via ADMIN_DATABASE_URL. Content, admin-user
+--                   accounts and chat enquiries; same limits as hatsoff_editor otherwise.
 --
 -- Run AFTER db:setup, as the owner:
 --   docker exec -i <db-container> psql -U hatsoff -d hatsoff < db/roles.sql

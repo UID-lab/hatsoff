@@ -23,7 +23,9 @@ export default function Header({ settings = {}, navigation = {}, contact = [] })
 
   return (
     <>
-      <div className="hidden bg-navy-950 text-navy-100/80 lg:block">
+      {/* z-[55]: the dropdowns of this bar (Testimonials, Policies) open over the sticky white bar
+          below it (z-50); the phone menu (z-[60]) still covers both. */}
+      <div className="relative z-[55] hidden bg-navy-950 text-navy-100/80 lg:block">
         <div className="container-site flex h-10 items-center justify-between gap-6 text-[13px]">
           <div className="flex items-center gap-6">
             {phone && (

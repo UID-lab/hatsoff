@@ -13,7 +13,7 @@ BEGIN;
 SET LOCAL hatsoff.skip_history = 'on';
 
 TRUNCATE section_items, page_sections, pages, nav_links, home_highlights,
-         news_items, contact_details, site_settings RESTART IDENTITY CASCADE;
+         news_items, contact_details, site_settings, chat_suggestions RESTART IDENTITY CASCADE;
 
 -- ---------------------------------------------------------------------
 -- Site settings
@@ -40,7 +40,20 @@ INSERT INTO site_settings (key, value, description) VALUES
  ('footer_training_title','Training Courses',                     'Footer column heading for the training links'),
  ('footer_resources_title','Resources',                           'Footer column heading for brochure / gallery links'),
  ('footer_contact_title', 'Contact Us',                           'Footer column heading for the contact details'),
- ('contact_phone_title',  'Phone',                                'Heading of the phone directory on the Contact Us page');
+ ('contact_phone_title',  'Phone',                                'Heading of the phone directory on the Contact Us page'),
+ -- Chat assistant (the helicopter button)
+ ('chat_enabled',         'true',                                 'true = show the chat assistant (the helicopter button) on every page'),
+ ('chat_bot_name',        'HATSOFF Assistant',                    'Name at the top of the chat'),
+ ('chat_launcher_label',  'Ask us',                               'Text next to the helicopter button on larger screens (leave empty for the button only)'),
+ ('chat_greeting',        'Hello! I''m the HATSOFF assistant. I can tell you about our training courses, simulators, facilities and more.', 'First message of the chat'),
+ ('chat_ask_email',       'To get started, what''s your email address?', 'Asks for the visitor''s email address'),
+ ('chat_ask_phone',       'Thank you! And your phone number, so our team can reach you?', 'Asks for the phone number'),
+ ('chat_privacy_note',    'We use your email address and phone number only to answer your questions about HATSOFF training.', 'Small print under the email question'),
+ ('chat_ask_help',        'How can I help you today?',            'Shown with the suggestion buttons once the visitor has left their details'),
+ ('chat_no_answer',       'I couldn''t find that on our website, so I''ve passed your question to our team. They''ll reply to {email}.', 'When nothing on the website matches. {email} becomes the visitor''s email address'),
+ ('chat_handoff',         'Our team will get in touch with you at {email} with the details.', 'When a visitor asks about prices, bookings or to talk to someone. {email} becomes their email address'),
+ ('chat_privacy_url',     '/privacy-policy', 'Link shown under the chat''s privacy note (empty = no link)'),
+ ('chat_privacy_label',   'Read our privacy policy', 'Text of that link');
 
 -- ---------------------------------------------------------------------
 -- Navigation
@@ -64,6 +77,10 @@ JOIN (VALUES
   ('Policies',     'Vigil Mechanism Policy', '/media/pdf/Vigil Mechanism Policy.pdf',  10),
   ('Policies',     'CSR Policy',             '/media/pdf/CSR Policy-n.pdf',            20)
 ) AS v(parent, label, url, ord) ON p.label = v.parent AND p.menu = 'top';
+
+-- The privacy policy is a page of this site (same tab). The footer shows it too.
+INSERT INTO nav_links (menu, parent_id, label, url, sort_order)
+SELECT 'top', id, 'Privacy Policy', '/privacy-policy', 30 FROM nav_links WHERE menu = 'top' AND label = 'Policies';
 
 -- Hidden on the original site (commented out): annual return 2018
 INSERT INTO nav_links (menu, parent_id, label, url, open_in_new_tab, sort_order, is_active)
@@ -140,6 +157,7 @@ INSERT INTO nav_links (menu, label, url, open_in_new_tab, sort_order) VALUES
  ('sitemap', 'Video Gallery',         '/video-gallery',                  false, 130),
  ('sitemap', 'Photo Gallery',         '/photo-gallery',                  false, 140),
  ('sitemap', 'Book Your Training',    '/contact-us',                     false, 150),
+ ('sitemap', 'Privacy Policy',        '/privacy-policy',                 false, 155),
  ('sitemap', 'Site Map',              '/sitemap',                        false, 160);
 
 INSERT INTO nav_links (menu, parent_id, label, url, sort_order)
@@ -177,7 +195,8 @@ INSERT INTO pages (slug, title, banner_image_url, banner_image_alt, subnav_menu)
  ('contact-us',               'Contact Us',                   '/media/images/Innerpage16.jpg', 'Helicopter banner', NULL),
  ('video-gallery',            'Video Gallery',                '/media/images/Innerpage13.jpg', 'Helicopter banner', NULL),
  ('photo-gallery',            'Photo Gallery',                '/media/images/Innerpage13.jpg', 'Helicopter banner', NULL),
- ('sitemap',                  'Sitemap',                      '/media/images/Innerpage11.jpg', 'Helicopter banner', NULL);
+ ('sitemap',                  'Sitemap',                      '/media/images/Innerpage11.jpg', 'Helicopter banner', NULL),
+ ('privacy-policy',           'Privacy Policy',               '/media/images/Innerpage11.jpg', 'Helicopter banner', NULL);
 
 
 -- What's New -----------------------------------------------------------
@@ -520,8 +539,13 @@ UPDATE pages p SET subtitle = v.sub FROM (VALUES
  ('facilities',            'A Level D full-mission simulator complex with four cockpit modules'),
  ('training-technologies', 'The most advanced technologies available for rotary wing aircraft training'),
  ('accommodation',         'The HATSOFF Air Crew Residency, within the campus'),
- ('contact-us',            'Sys No 3 & 4, Vibuthipura, Opp. ARDC, HAL, Bangalore')
+ ('contact-us',            'Sys No 3 & 4, Vibuthipura, Opp. ARDC, HAL, Bangalore'),
+ ('privacy-policy',        'How we handle your personal data')
 ) AS v(slug, sub) WHERE p.slug = v.slug;
+
+-- Search-engine description (other pages use the default_meta_description setting)
+UPDATE pages SET meta_description = 'How HATSOFF Helicopter Training Pvt. Ltd. collects, uses and protects personal data on this website, including the chat assistant.'
+ WHERE slug = 'privacy-policy';
 
 -- ---------------------------------------------------------------------
 -- Home page training boxes
@@ -743,5 +767,58 @@ CROSS JOIN (VALUES
  ('kjhjsh.jpeg', 156),
  ('Photo 4.jpg', 157)
 ) AS v(file, ord);
+
+-- ---------------------------------------------------------------------
+-- Privacy Policy (the chat assistant collects email addresses and phone numbers)
+-- ---------------------------------------------------------------------
+INSERT INTO page_sections (page_id, section_type, heading, subheading, body, sort_order)
+SELECT p.id, 'text', v.heading, v.subheading, v.body, v.ord
+  FROM pages p
+  CROSS JOIN (VALUES
+   ('PRIVACY POLICY', 'Last updated: 30 November 2026',
+    'This policy explains how **HATSOFF Helicopter Training Pvt. Ltd.** ("HATSOFF", "we"), Bengaluru, India, collects and uses personal data when you use this website, including the chat assistant (the helicopter button at the bottom of every page).', 10),
+   ('What we collect', NULL,
+    '- **When you use the chat assistant:** your email address and phone number, your questions and how the chat answered them, and the page where you started the chat.
+- **When you contact us** by email or phone: what you choose to tell us.
+- **When you visit any page:** our server records technical details to keep the website secure, such as your IP address, the page you opened and your browser type.', 20),
+   ('How we use it', NULL,
+    'We use your details to answer your questions, to contact you about the training you asked about, and to keep the website secure, for example to stop spam and misuse. We don''t sell your personal data, and we don''t use it for advertising.', 30),
+   ('Who can see it', NULL,
+    'Only authorised HATSOFF staff, through our password-protected admin system. The companies that host our website and send our emails handle the data on our behalf, only to provide those services. We share personal data with anyone else only when the law requires it.', 40),
+   ('How long we keep it', NULL,
+    'We keep the details from the chat while we deal with your enquiry, and delete them when we no longer need them. You can ask us to delete them at any time: email [contactus@hatsoff-training.com](mailto:contactus@hatsoff-training.com).', 50),
+   ('Cookies and your browser', NULL,
+    'We don''t use advertising or analytics cookies, and we don''t follow you across other websites.
+
+The chat assistant keeps a token and your email address in your browser for 30 days, so you aren''t asked for your details again, and keeps the conversation until you close the browser tab. The **Start over** button in the chat removes them, and so does clearing your browser''s data for this website.
+
+Our [Route Map](/route-map) page shows a map from Google Maps. When it loads, Google receives your IP address and may set cookies, as described in [Google''s privacy policy](https://policies.google.com/privacy).', 60),
+   ('Your choices and rights', NULL,
+    'Using the chat is up to you: you can also call or email us instead.
+
+You can ask us which personal data we hold about you, and ask us to correct or delete it. Email [contactus@hatsoff-training.com](mailto:contactus@hatsoff-training.com) or use the details on our [Contact Us](/contact-us) page.', 70),
+   ('Security', NULL,
+    'We protect your data: our website uses an encrypted connection (HTTPS), and chat enquiries are stored in our own database, where only staff with an admin login can see them.', 80),
+   ('Changes to this policy', NULL,
+    'We may update this policy when our website or the law changes. The date at the top shows when it last changed.', 90)
+  ) AS v(heading, subheading, body, ord)
+ WHERE p.slug = 'privacy-policy';
+
+-- ---------------------------------------------------------------------
+-- Chat assistant: the buttons offered after "How can I help you?"
+-- ---------------------------------------------------------------------
+INSERT INTO chat_suggestions (label, question, page_id, sort_order)
+SELECT v.label, v.question, p.id, v.sort_order
+  FROM (VALUES
+    ('Training courses', 'Which training courses do you offer?', NULL,                    10),
+    ('Simulators',       'Tell me about your simulators',        'training-technologies', 20),
+    ('Facilities',       'What facilities do you have?',         'facilities',            30),
+    ('Accommodation',    'I want to know about the accommodation', 'accommodation',       40),
+    ('Certificates',     'Which certificates do you have?',      NULL,                    50),
+    ('How to reach us',  'Where are you located?',               NULL,                    60),
+    ('Contact us',       'How can I contact you?',               NULL,                    70)
+  ) AS v(label, question, slug, sort_order)
+  LEFT JOIN pages p ON p.slug = v.slug
+ ORDER BY v.sort_order;
 
 COMMIT;

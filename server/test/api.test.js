@@ -34,6 +34,21 @@ test('GET /api/pages/:slug returns sections with items, hiding inactive rows', a
   assert.equal(table.items.length, 4); // the inactive (commented-out) director is excluded
 });
 
+test('the privacy policy is a page, under Policies (same tab), on the sitemap and linked from the chat', async () => {
+  const page = (await request(app).get('/api/pages/privacy-policy').expect(200)).body;
+  assert.equal(page.title, 'Privacy Policy');
+  assert.ok(page.sections.some((s) => s.heading === 'What we collect'));
+  const site = (await request(app).get('/api/site').expect(200)).body;
+  const policies = site.navigation.top.find((l) => l.label === 'Policies').children;
+  assert.deepEqual(
+    policies.filter((l) => l.url === '/privacy-policy').map((l) => [l.label, l.openInNewTab]),
+    [['Privacy Policy', false]]
+  );
+  assert.ok(site.navigation.sitemap.some((l) => l.url === '/privacy-policy'));
+  assert.equal(site.settings.chat_privacy_url, '/privacy-policy');
+  assert.equal(site.settings.chat_privacy_label, 'Read our privacy policy');
+});
+
 test('invalid slug -> 400 with details', async () => {
   const res = await request(app).get('/api/pages/Bad_Slug!').expect(400);
   assert.equal(res.body.error.status, 400);

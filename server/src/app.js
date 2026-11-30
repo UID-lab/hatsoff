@@ -12,6 +12,7 @@ import { api } from './routes/api.js';
 import { errorHandler, notFoundApi } from './middleware/errors.js';
 import { createPageHandler, robotsHandler, sitemapHandler } from './seo.js';
 import { createAdminRouter } from './admin/routes.js';
+import { createChatRouter } from './chat/routes.js';
 import swaggerUi from 'swagger-ui-express';
 import { openapi } from './openapi.js';
 import { MEDIA_DIR } from './paths.js';
@@ -20,7 +21,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const defaultMediaDir = MEDIA_DIR;
 const defaultClientDist = path.resolve(here, '../../client/dist');
 
-export function createApp({ clientDist = defaultClientDist, mediaDir = defaultMediaDir } = {}) {
+export function createApp({ clientDist = defaultClientDist, mediaDir = defaultMediaDir, chatLimits } = {}) {
   const app = express();
   app.disable('x-powered-by');
   if (config.TRUST_PROXY) app.set('trust proxy', config.TRUST_PROXY);
@@ -72,6 +73,8 @@ export function createApp({ clientDist = defaultClientDist, mediaDir = defaultMe
 
   // Admin portal API (login, editing, uploads). Has its own 404 handling.
   app.use('/api/admin', createAdminRouter({ mediaDir }));
+  // The chat assistant: visitors' questions and contact details (it never changes content).
+  app.use('/api/chat', createChatRouter(chatLimits));
 
   // Everything else under /api is read-only content: only GET/HEAD are meaningful.
   app.use('/api', (req, res, next) => {
