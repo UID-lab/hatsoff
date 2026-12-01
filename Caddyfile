@@ -3,13 +3,23 @@
 # - Production:    set SITE_DOMAIN=www.hatsoff-training.com in .env -> Caddy automatically
 #                  obtains/renews Let's Encrypt TLS certificates and redirects HTTP to HTTPS.
 #
-# Optional: to attach an ACME account email in production, set ACME_EMAIL in .env and
-# uncomment the global options block below:
+# Optional (production):
+# 1) To attach an ACME account email, set ACME_EMAIL in .env and uncomment:
 # {
 # 	email {$ACME_EMAIL}
+# }
+# 2) To redirect the apex domain to www, uncomment:
+# hatsoff-training.com {
+# 	redir https://www.hatsoff-training.com{uri} permanent
 # }
 
 {$SITE_DOMAIN::80} {
 	encode zstd gzip
+
+	# Legacy website URL redirects (preserve old bookmarks & search links)
+	redir /root-map.html /route-map permanent
+	redir /pdf/* /media{uri} permanent
+	redir /images/* /media{uri} permanent
+
 	reverse_proxy app:4000
 }

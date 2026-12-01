@@ -45,8 +45,8 @@ npm run install:all
 # 2. configure
 cp server/.env.example server/.env
 
-# 3. start PostgreSQL (Docker) and load the content
-docker compose up -d
+# 3. start PostgreSQL only (Docker, exposed on 127.0.0.1:5432) and load the content
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db
 npm run db:setup
 
 # 4. get images / PDFs (only if server/public/media is empty)
@@ -111,10 +111,10 @@ The default `DATABASE_URL` is `postgres://hatsoff:hatsoff@localhost:5432/hatsoff
 **Option A: Docker (recommended, same on every OS)**
 
 ```bash
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db
 ```
 
-This starts PostgreSQL 16 on `localhost:5432` with user, password and database all set to `hatsoff`. The data is kept in a Docker volume, so it survives restarts.
+This starts PostgreSQL 16 on `127.0.0.1:5432` with user, password and database all set to `hatsoff`. The data is kept in a Docker volume, so it survives restarts. *(Plain `docker compose up -d` starts the full 4-container stack — PostgreSQL, auto-migrations, app, and Caddy — with PostgreSQL kept internal-only.)*
 
 **Option B: PostgreSQL installed on your machine**
 
@@ -217,7 +217,7 @@ Open **the URL Terminal 2 prints** (normally http://localhost:5173).
 
 **Next time**, you only need to:
 ```bash
-docker compose up -d      # if using Docker
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db   # if using Docker for local DB
 npm run dev:server        # terminal 1
 npm run dev:client        # terminal 2
 ```
@@ -615,7 +615,8 @@ Check: `https://…/api/health` shows `"ok"`. **Never run `db:setup` / `db:seed`
 | `npm run test:server` | 89 server tests: public API, chat assistant and chat enquiries, admin API (logins, JWT, password reset, uploads, reordering, preview, media), API documentation, website server, change history and undo, migrations, staging mode (needs a migrated, seeded database, and the media files from § 4 for one test). Never sends real email |
 | `npm run test:e2e` | 33 browser tests of the website, the chat and the admin portal, on a throwaway database and media folder |
 | `npm run test:setup` | Once: download the browser for the browser tests |
-| `docker compose up -d` / `stop` / `down -v` | Start / stop / delete the Docker database (`-v` deletes its data) |
+| `docker compose up -d --build` / `down` / `down -v` | Start / stop / reset the full Docker stack (`db`, `db-init`, `app`, `caddy`; `-v` deletes database & TLS data) |
+| `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db` | Start PostgreSQL only on `127.0.0.1:5432` for local hot-reload development |
 | `docker compose exec db psql -U hatsoff` | Open a SQL prompt on the Docker database |
 
 Inside `server/` the scripts are named `dev`, `start`, `db:setup`, `test`. Inside `client/` they are `dev`, `build`. The `dev:server` / `dev:client` names only exist in the **root** folder.
@@ -630,9 +631,9 @@ Inside `server/` the scripts are named `dev`, `start`, `db:setup`, `test`. Insid
 | Browser shows a **different project** on :5173 | Another Vite app already uses port 5173; Hatsoff started on 5174 | Use the URL printed by `npm run dev:client`, stop the other app, or run `cd client && npx vite --port 5280 --strictPort` |
 | **White page** / "Something went wrong" | A frontend error | Open the browser console (⌥⌘J / Ctrl+Shift+J) and read the red error |
 | Page says *"Could not reach the server"* | API not running | Start `npm run dev:server` |
-| *"The content database is unavailable"* (503) | PostgreSQL not running or wrong `DATABASE_URL` | `docker compose up -d`; check `server/.env` |
+| *"The content database is unavailable"* (503) | PostgreSQL not running or wrong `DATABASE_URL` | `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db`; check `server/.env` |
 | `Invalid environment configuration` on server start | Missing or invalid variable | Copy `server/.env.example` to `server/.env` and fix the listed variable |
-| `ECONNREFUSED 127.0.0.1:5432` during `db:setup` | Database not started | Start Docker Desktop, then `docker compose up -d` |
+| `ECONNREFUSED 127.0.0.1:5432` during `db:setup` | Database not started or port 5432 not exposed | Start Docker, then `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d db` |
 | `password authentication failed` | Credentials don't match | Fix `DATABASE_URL` (Homebrew: no password) |
 | `port is already allocated` (Docker) | Another PostgreSQL already uses 5432 | Stop it, or change the left side of `"5432:5432"` in `docker-compose.yml` and the port in `DATABASE_URL` |
 | `EADDRINUSE :::4000` | Something already uses port 4000 | Stop it, or set `PORT=4001` in `server/.env` and run `VITE_API_PROXY=http://localhost:4001 npm run dev:client` |
@@ -735,15 +736,20 @@ These are *database* logins, created by `db/roles.sql`. People log in to the adm
 
 ```
 Hatsoff/
-├── README.md            setup and running (this file)
-├── PROJECT_GUIDE.md     how the whole project works, with diagrams
-├── package.json         root scripts (install:all, db:setup, dev:server, dev:client …)
-├── docker-compose.yml   local PostgreSQL
-├── Dockerfile           production image
-├── client/              React + Tailwind website (src/admin: the admin portal; src/components/chat: the
-│                        chat assistant; e2e: browser tests)
-├── server/              Express API (src/admin: admin API, src/chat: chat assistant, src/openapi.js:
-│                        API docs; public/media files)
-├── db/                  schema.sql, seed.sql, roles.sql (logins), migrations/ (structure changes)
-└── scripts/             fetch-media.sh
+├── README.md                setup, local dev, and staging/production deployment (this file)
+├── ADMIN_PORTAL_GUIDE.md    complete end-to-end Admin Portal handbook (all 15 modules)
+├── SHIPPED_SUMMARY.md       project timeline, Docker/Caddy architecture, and ops reference
+├── PROJECT_GUIDE.md         deep technical architecture, database design, and code walkthrough
+├── package.json             root scripts (install:all, db:setup, dev:server, dev:client …)
+├── .env.example             root Docker Compose & Caddy environment template
+├── docker-compose.yml       full-stack Docker Compose (PostgreSQL + db-init + app + Caddy)
+├── docker-compose.dev.yml   local hot-reload override exposing PostgreSQL on 127.0.0.1:5432
+├── Caddyfile                env-driven Caddy reverse proxy (local HTTP / auto Let's Encrypt HTTPS)
+├── Dockerfile               multi-stage production image (builds React + runs Express API)
+├── client/                  React + Tailwind website (src/admin: the admin portal; src/components/chat: the
+│                            chat assistant; e2e: browser tests)
+├── server/                  Express API (src/admin: admin API, src/chat: chat assistant, src/openapi.js:
+│                            API docs; public/media files)
+├── db/                      schema.sql, seed.sql, roles.sql (logins), migrations/ (structure changes)
+└── scripts/                 start.sh (macOS), start.ps1 (Windows), fetch-media.sh (media downloader)
 ```

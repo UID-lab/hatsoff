@@ -148,12 +148,20 @@ What happens when a visitor uses the chat assistant (§ 6.10):
 
 ```
 Hatsoff/
-├── README.md                  ← how to install and run
+├── README.md                  ← how to install, develop, and deploy
+├── ADMIN_PORTAL_GUIDE.md      ← complete end-to-end Admin Portal user guide (all 15 modules)
+├── SHIPPED_SUMMARY.md         ← project history, Docker/Caddy stack summary, and ops reference
 ├── PROJECT_GUIDE.md           ← this document
 ├── package.json               ← convenience scripts that call into server/ and client/
-├── docker-compose.yml         ← local PostgreSQL in Docker
+├── .env.example               ← root Docker Compose & Caddy configuration template
+├── docker-compose.yml         ← full-stack Docker Compose (PostgreSQL + db-init + app + Caddy)
+├── docker-compose.dev.yml     ← local hot-reload override exposing PostgreSQL on 127.0.0.1:5432
+├── Caddyfile                  ← env-driven Caddy reverse proxy (HTTP locally / Let's Encrypt HTTPS)
 ├── Dockerfile                 ← production image (website + API in one container)
-├── scripts/fetch-media.sh     ← downloads images/PDFs from the original site
+├── scripts/
+│   ├── start.sh               ← single-command macOS/Linux launcher (installs Colima if needed)
+│   ├── start.ps1              ← single-command Windows launcher (installs Rancher Desktop if needed)
+│   └── fetch-media.sh         ← downloads images/PDFs from the original site
 │
 ├── db/
 │   ├── schema.sql             ← base tables, change history, undo functions, permissions
