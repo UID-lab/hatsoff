@@ -1,0 +1,15 @@
+# Env-driven Caddy reverse proxy configuration.
+# - Local default: SITE_DOMAIN is empty -> listens on :80 over HTTP (http://localhost).
+# - Production:    set SITE_DOMAIN=www.hatsoff-training.com in .env -> Caddy automatically
+#                  obtains/renews Let's Encrypt TLS certificates and redirects HTTP to HTTPS.
+#
+# Optional: to attach an ACME account email in production, set ACME_EMAIL in .env and
+# uncomment the global options block below:
+# {
+# 	email {$ACME_EMAIL}
+# }
+
+{$SITE_DOMAIN::80} {
+	encode zstd gzip
+	reverse_proxy app:4000
+}

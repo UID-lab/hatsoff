@@ -10,11 +10,33 @@ A modern, database-driven rebuild of [www.hatsoff-training.com](https://www.hats
 - **Tests**: server tests and browser tests of the website, the chat and the portal (`npm test`)
 - **API documentation** (Swagger / OpenAPI) at `/api/docs`. Admin logins are JWTs: a cookie in the portal, `Authorization: Bearer` for API tools
 
-> 📘 **How it all works** (architecture, database design, request flows and diagrams): see **[PROJECT_GUIDE.md](PROJECT_GUIDE.md)**.
+> **Documentation:**
+> - **[ADMIN_PORTAL_GUIDE.md](ADMIN_PORTAL_GUIDE.md)** — Beginner-friendly walkthrough of every Admin Portal module with flow diagrams.
+> - **[SHIPPED_SUMMARY.md](SHIPPED_SUMMARY.md)** — What was built earlier, what we shipped (Docker + Caddy + one-command scripts), and operational reference.
+> - **[PROJECT_GUIDE.md](PROJECT_GUIDE.md)** — Deep technical architecture, database design, and code walkthrough.
 
 ---
 
 ## Quick start (TL;DR)
+
+### Option 1: One-command Docker + Caddy start (recommended — no Node/Postgres install needed)
+
+Runs the entire stack in Docker (**PostgreSQL** + auto-migrations/seed + **React/Express/Admin/Chat** + **Caddy** reverse proxy). If Docker is missing, installs **Colima** on macOS (Homebrew) or **Rancher Desktop** on Windows (`winget`), generates `JWT_SECRET`, fetches missing media, and starts everything:
+
+**macOS:**
+```bash
+bash scripts/start.sh
+```
+
+**Windows (PowerShell):**
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+Then open **http://localhost** (website), **http://localhost/admin** (Admin Portal), and **http://localhost/api/docs** (Swagger).  
+Need an Admin login? Run `docker compose exec app npm run admin:create -- --email you@example.com --name "Your Name"`.
+
+### Option 2: Local development (hot reload)
 
 ```bash
 # 1. install dependencies

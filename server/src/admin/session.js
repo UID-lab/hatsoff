@@ -98,7 +98,7 @@ export function cookieOptions(req) {
   return {
     httpOnly: true,
     sameSite: 'strict',
-    secure: req.secure || config.NODE_ENV === 'production',
+    secure: req.secure || config.SITE_URL.startsWith('https://'),
     path: '/api/admin',
     maxAge: SESSION_HOURS * 3600_000,
   };

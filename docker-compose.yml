@@ -1,18 +1,125 @@
-# Local PostgreSQL for the HATSOFF site. Start with: docker compose up -d
+# Full-stack HATSOFF deployment: PostgreSQL + DB init/migrate + React/Express/Admin app + Caddy reverse proxy.
+# Start with: bash scripts/start.sh (macOS) or .\scripts\start.ps1 (Windows)
+# Or manually: cp .env.example .env && (set JWT_SECRET) && docker compose up -d --build
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: hatsoff
-      POSTGRES_PASSWORD: hatsoff
-      POSTGRES_DB: hatsoff
-    ports:
-      - "5432:5432"
+      POSTGRES_USER: ${POSTGRES_USER:-hatsoff}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hatsoff}
+      POSTGRES_DB: ${POSTGRES_DB:-hatsoff}
     volumes:
       - hatsoff-pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U hatsoff"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hatsoff} -d ${POSTGRES_DB:-hatsoff}"]
       interval: 5s
+      timeout: 5s
       retries: 10
+
+  # One-shot schema/migration helper:
+  # - Fresh database: loads db/schema.sql, applies db/migrations/*.sql, and seeds db/seed.sql.
+  # - Existing database: only runs pending db/migrations/*.sql (never wipes content).
+  db-init:
+    image: hatsoff-app:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-hatsoff}:${POSTGRES_PASSWORD:-hatsoff}@db:5432/${POSTGRES_DB:-hatsoff}
+      DATABASE_SSL: ${DATABASE_SSL:-false}
+    command:
+      - node
+      - -e
+      - |
+        import('./src/db/pool.js').then(async ({ pool }) => {
+          const { execSync } = await import('node:child_process');
+          try {
+            const { rows } = await pool.query("SELECT to_regclass('public.pages') AS t");
+            await pool.end();
+            if (!rows[0]?.t) {
+              console.log('Fresh database detected — running schema, migrations, and seed...');
+              execSync('npm run db:setup:force', { stdio: 'inherit' });
+            } else {
+              console.log('Existing database detected — checking pending migrations...');
+              execSync('npm run db:migrate', { stdio: 'inherit' });
+            }
+          } catch (err) {
+            console.error(err);
+            process.exit(1);
+          }
+        });
+    restart: "no"
+
+  app:
+    image: hatsoff-app:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      SITE_ENV: ${SITE_ENV:-production}
+      PORT: 4000
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-hatsoff}:${POSTGRES_PASSWORD:-hatsoff}@db:5432/${POSTGRES_DB:-hatsoff}}
+      ADMIN_DATABASE_URL: ${ADMIN_DATABASE_URL:-}
+      DATABASE_SSL: ${DATABASE_SSL:-false}
+      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-10}
+      SITE_URL: ${SITE_URL:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      API_CACHE_SECONDS: ${API_CACHE_SECONDS:-0}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-300}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      JWT_SECRET: ${JWT_SECRET:-}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      IMAGE_MAX_PX: ${IMAGE_MAX_PX:-2000}
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-true}
+      LOGIN_LIMIT_PER_15_MIN: ${LOGIN_LIMIT_PER_15_MIN:-10}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      CHAT_NOTIFY_EMAIL: ${CHAT_NOTIFY_EMAIL:-}
+    volumes:
+      # Writable mount so the Admin Portal Media Library can upload and optimize files.
+      - ./server/public/media:/app/server/public/media
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/api/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      start_period: 5s
+      retries: 12
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:-:80}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   hatsoff-pgdata:
+  caddy_data:
+  caddy_config:

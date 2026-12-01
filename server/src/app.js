@@ -37,6 +37,9 @@ export function createApp({ clientDist = defaultClientDist, mediaDir = defaultMe
           'frame-src': ["'self'", 'https://www.google.com', 'https://maps.google.com'],
           'style-src': ["'self'", "'unsafe-inline'"],
           'font-src': ["'self'", 'data:'],
+          // Only upgrade sub-resources to HTTPS when served over HTTPS;
+          // leaving it on breaks asset loading over local HTTP (e.g. http://localhost) in Safari.
+          'upgrade-insecure-requests': config.SITE_URL.startsWith('https://') ? [] : null,
         },
       },
       // Google Maps embeds need the referrer to show the map for this origin.
